@@ -178,6 +178,11 @@ test.describe('Socios', () => {
       const shownCreateId = Number(await createIdField.inputValue());
       expect(shownCreateId).toBeGreaterThan(0);
       await fillSocioForm(dialog, data, catalogs, { birthday: true });
+      // El formulario queda en Gestión. Volvemos a la pestaña de datos.
+      await dialog.getByRole('tab', { name: 'Datos personales' }).click();
+      const localidad = `PW E2E LOCALIDAD ${data.dni}`;
+      await dialog.getByLabel('Localidad', { exact: true }).fill(localidad);
+      await dialog.getByRole('tab', { name: 'Gestión' }).click();
       await dialog.getByRole('button', { name: 'Crear socio' }).click();
       await expectFeedback(page, 'Socio creado correctamente.');
 
@@ -188,6 +193,8 @@ test.describe('Socios', () => {
       expect(created).toBeTruthy();
       createdId = created.id_socio;
       expect(Number(createdId)).toBe(shownCreateId);
+      expect(created.localidad).toBe(localidad);
+      expect(found.catalogos.localidades).toContain(localidad);
 
       const search = page.getByLabel('Socio', { exact: true });
       await search.fill(data.dni);
@@ -216,6 +223,21 @@ test.describe('Socios', () => {
 
       // Todos los grupos del selector avanzado se abren y se ejercitan.
       const filterButton = page.getByRole('button', { name: /Aplicar Filtros/ });
+      await filterButton.click();
+      await page.getByRole('button', { name: 'Localidad', exact: true }).click();
+      const filtered = page.waitForResponse((response) => {
+        const params = new URL(response.url()).searchParams;
+        return params.get('action') === 'socios_listar' && params.get('localidad') === localidad;
+      });
+      await page.locator('.socios-filterChoices').getByRole('button', { name: localidad, exact: true }).click();
+      expect((await filtered).ok()).toBeTruthy();
+      await filterButton.click();
+      await expect(rowByText(page, data.nombre)).toBeVisible();
+      const removeLocalidad = page.getByRole('button', { name: `Eliminar filtro Localidad: ${localidad}`, exact: true });
+      await removeLocalidad.click();
+      await expect(removeLocalidad).toHaveCount(0);
+      await expect(search).toHaveValue(data.dni);
+
       await filterButton.click();
       await page.getByRole('button', { name: 'Filtrar de la A a la Z' }).click();
       const firstLetter = data.nombre.charAt(0).toUpperCase();
@@ -313,6 +335,9 @@ test.describe('Socios', () => {
       await expect(dialog.getByLabel('Nombre completo *', { exact: true })).toHaveValue(data.nombre);
       await dialog.getByLabel('Nombre completo *', { exact: true }).fill(data.nombreEditado);
       const editedMobile = `351${data.dni}`.slice(0, 10);
+      const localidadEditada = `${localidad} EDITADA`;
+      await expect(dialog.getByLabel('Localidad', { exact: true })).toHaveValue(localidad);
+      await dialog.getByLabel('Localidad', { exact: true }).fill(localidadEditada);
       await dialog.getByLabel('Teléfono móvil').fill(editedMobile);
 
       // Escape también debe pedir confirmación y Cancelar debe conservar todo.
@@ -339,6 +364,13 @@ test.describe('Socios', () => {
       await expect(row).toBeVisible();
 
       // Baja: cancelar primero, luego confirmar con motivo. Reactivación idem.
+      const porLocalidad = (valor) => apiCall(request, 'socios_listar', {
+        params: { vigente: 'VIGENTE', id_socio: createdId, localidad: valor, pagina: 1 },
+      });
+      expect((await porLocalidad(localidad)).items).toHaveLength(0);
+      expect((await porLocalidad(localidadEditada)).items).toMatchObject([
+        { id_socio: createdId, localidad: localidadEditada },
+      ]);
       await row.getByTitle('Dar de baja').click();
       let stateDialog = page.getByRole('dialog', { name: 'Dar de baja al socio' });
       await stateDialog.getByRole('button', { name: 'Cancelar' }).click();

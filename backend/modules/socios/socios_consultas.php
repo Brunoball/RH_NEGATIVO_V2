@@ -57,6 +57,12 @@ trait SociosConsultas
         self::appendPositiveIdFilter($where, $params, $filters, 'categoria', 'q.id_categoria');
         self::appendPositiveIdFilter($where, $params, $filters, 'cobrador', 'q.id_cobrador');
 
+        $localidad = trim((string)($filters['localidad'] ?? ''));
+        if ($localidad !== '') {
+            $where[] = 'q.localidad = :localidad';
+            $params['localidad'] = $localidad;
+        }
+
         $debt = strtoupper(trim((string)($filters['deuda'] ?? '')));
         if (!in_array($debt, ['', 'AL_DIA', 'DEBE_1_2', 'DEBE_3_MAS'], true)) {
             api_error('El filtro de deudas no es válido.', 'FILTRO_INVALIDO');
@@ -470,6 +476,11 @@ trait SociosConsultas
         unset($row);
 
         return [
+            'localidades' => $db->query(
+                "SELECT DISTINCT s.localidad FROM socios s
+                 WHERE s.localidad <> '' AND " . self::filtroSociosNoEliminados($db) .
+                " ORDER BY s.localidad"
+            )->fetchAll(PDO::FETCH_COLUMN),
             'categorias' => $categories,
             'cobradores' => $collectors,
             'estados' => $states,
@@ -540,7 +551,7 @@ trait SociosConsultas
         $notDeleted = self::filtroSociosNoEliminados($db, 's');
         return "SELECT
                     s.id_socio, s.nombre, s.id_cobrador, s.id_grupo_sanguineo,
-                    s.id_categoria, s.domicilio, s.numero, s.telefono_movil,
+                    s.id_categoria, s.domicilio, s.numero, s.localidad, s.telefono_movil,
                     s.telefono_fijo, s.observaciones, s.fecha_nacimiento,
                     s.id_estado, s.domicilio_cobro, s.dni, s.fecha_ingreso,
                     s.vigente, s.creado_en, s.actualizado_en,

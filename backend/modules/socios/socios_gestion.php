@@ -35,7 +35,7 @@ trait SociosGestion
         $data = self::validarSocio($db, $body, $id);
 
         try {
-            $result = transaction($db, function () use ($db, $auth, $data, $id, $requestedNewId): array {
+            $result = transaction($db, function () use ($db, $auth, $data, $id, $requestedNewId, $body): array {
                 if ($id === null) {
                     $currentNextId = self::proximoIdSocio($db);
                     $newId = $requestedNewId ?? $currentNextId;
@@ -50,11 +50,11 @@ trait SociosGestion
 
                     $statement = $db->prepare(
                         'INSERT INTO socios
-                         (id_socio, nombre, id_cobrador, id_grupo_sanguineo, id_categoria, domicilio, numero,
+                         (id_socio, nombre, id_cobrador, id_grupo_sanguineo, id_categoria, domicilio, numero, localidad,
                           telefono_movil, telefono_fijo, observaciones, fecha_nacimiento, id_estado,
                           domicilio_cobro, dni, fecha_ingreso, vigente)
                          VALUES
-                         (:id_socio, :nombre, :id_cobrador, :id_grupo_sanguineo, :id_categoria, :domicilio, :numero,
+                         (:id_socio, :nombre, :id_cobrador, :id_grupo_sanguineo, :id_categoria, :domicilio, :numero, :localidad,
                           :telefono_movil, :telefono_fijo, :observaciones, :fecha_nacimiento, :id_estado,
                           :domicilio_cobro, :dni, :fecha_ingreso, 1)'
                     );
@@ -89,6 +89,9 @@ trait SociosGestion
                     api_error('El socio no existe.', 'SOCIO_NO_ENCONTRADO', 404);
                 }
 
+                if (!array_key_exists('localidad', $body)) {
+                    $data['localidad'] = $rawBefore['localidad'];
+                }
                 $before = self::detalle($db, $id);
                 $statement = $db->prepare(
                     'UPDATE socios SET
@@ -98,6 +101,7 @@ trait SociosGestion
                         id_categoria = :id_categoria,
                         domicilio = :domicilio,
                         numero = :numero,
+                        localidad = :localidad,
                         telefono_movil = :telefono_movil,
                         telefono_fijo = :telefono_fijo,
                         observaciones = :observaciones,
@@ -895,6 +899,7 @@ trait SociosGestion
             'id_grupo_sanguineo' => $bloodId,
             'id_categoria' => $categoryId,
             'domicilio' => optional_text($body['domicilio'] ?? null, 100),
+            'localidad' => optional_text($body['localidad'] ?? null, 100),
             'numero' => optional_text($body['numero'] ?? null, 20),
             'telefono_movil' => self::normalizarTelefono($body['telefono_movil'] ?? null),
             'telefono_fijo' => self::normalizarTelefono($body['telefono_fijo'] ?? null),

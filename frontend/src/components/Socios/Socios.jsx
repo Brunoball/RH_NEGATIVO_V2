@@ -152,6 +152,7 @@ function paginationItems(currentPage, totalPages) {
 
 function emptyAdvancedFilters() {
   return {
+    localidad: "",
     letra: "",
     grupo_sanguineo: "",
     estado: "",
@@ -175,6 +176,7 @@ function findOptionLabel(options, value, valueKey = "value", labelKey = "label")
 
 function buildAdvancedFilterChips(filters, catalogs) {
   return [
+    filters.localidad ? { key: "localidad", label: "Localidad", value: filters.localidad } : null,
     filters.letra
       ? { key: "letra", label: "Inicial", value: filters.letra }
       : null,
@@ -245,6 +247,7 @@ function emptyForm(catalogs = {}) {
     dni: "",
     fecha_nacimiento: "",
     id_grupo_sanguineo: "",
+    localidad: "",
     domicilio: "",
     numero: "",
     telefono_movil: "",
@@ -267,6 +270,7 @@ function formFromItem(item) {
     id_grupo_sanguineo: item.id_grupo_sanguineo
       ? String(item.id_grupo_sanguineo)
       : "",
+    localidad: item.localidad || "",
     domicilio: item.domicilio || "",
     numero: item.numero || "",
     telefono_movil: item.telefono_movil || "",
@@ -517,6 +521,20 @@ function AdvancedFilters({ filters, catalogs, onChange, onReset }) {
               value={filters.estado}
               onChange={(value) => update("estado", value)}
             />
+          </AccordionSection>
+
+          <AccordionSection
+            title="Localidad"
+            active={section === "localidad"}
+            onToggle={() => toggle("localidad")}
+          >
+            {catalogs.localidades?.length ? (
+              <ChoiceList
+                options={catalogs.localidades.map((name) => ({ value: name, label: name }))}
+                value={filters.localidad}
+                onChange={(value) => update("localidad", value)}
+              />
+            ) : <span>Sin localidades cargadas</span>}
           </AccordionSection>
 
           <AccordionSection
@@ -899,6 +917,10 @@ function PartnerForm({ form, setForm, catalogs, activeTab, onTabChange, mode }) 
               autoComplete="tel"
             />
           </FloatingField>
+          <FloatingField label="Localidad" wide active={activeValue("localidad")}>
+            <input value={form.localidad} maxLength={100} onChange={(event) => set("localidad", event.target.value.toUpperCase())} placeholder=" " autoComplete="address-level2" />
+          </FloatingField>
+
           <FloatingField label="Domicilio de cobro" wide active={activeValue("domicilio_cobro")}>
             <input value={form.domicilio_cobro} maxLength={150} onChange={(event) => set("domicilio_cobro", addressInput(event.target.value, 150))} placeholder=" " />
           </FloatingField>
@@ -1114,6 +1136,7 @@ export default function Socios() {
       letra: advanced.letra,
       grupo_sanguineo: advanced.grupo_sanguineo,
       estado: advanced.estado,
+      localidad: advanced.localidad,
       deuda: advanced.deuda,
       ultimo_contacto: advanced.ultimo_contacto,
       ingreso_desde: advanced.ingreso_desde,
