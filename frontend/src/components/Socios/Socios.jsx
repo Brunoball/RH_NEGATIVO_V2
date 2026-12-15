@@ -917,7 +917,7 @@ function PartnerForm({ form, setForm, catalogs, activeTab, onTabChange, mode }) 
               autoComplete="tel"
             />
           </FloatingField>
-          <FloatingField label="Localidad" wide active={activeValue("localidad")}>
+          <FloatingField label="Localidad" active={activeValue("localidad")}>
             <input value={form.localidad} maxLength={100} onChange={(event) => set("localidad", event.target.value.toUpperCase())} placeholder=" " autoComplete="address-level2" />
           </FloatingField>
 
