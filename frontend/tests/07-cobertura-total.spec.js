@@ -11,6 +11,7 @@ const MODULES = [
   'configuracion',
   'usuarios',
   'contable',
+  'facturacion',
 ];
 const FRONTEND_API_DIRS = [
   'Dashboard',
@@ -50,6 +51,7 @@ const MODAL_SURFACE_MANIFEST = {
   'src/components/Contable/IngresosSociosView.jsx': { CrudModal: 1, ModalExportarGlobal: 2, BalanceModal: 1, ModalMotivoGlobal: 1 },
   'src/components/Cuotas/Cuotas.jsx': { ModalExportarGlobal: 1, ModalPagoCuota: 1, ModalComprobantePago: 1, ModalCodigoBarras: 1, ModalEliminarGlobal: 3 },
   'src/components/Cuotas/modales/ModalCodigoBarras.jsx': { CrudModal: 1, ModalEliminarGlobal: 1 },
+  'src/components/Cuotas/modales/ModalFacturaPago.jsx': { CrudModal: 1 },
   'src/components/Cuotas/modales/ModalPagoCuota.jsx': { CrudModal: 1 },
   'src/components/Principal/Principal.jsx': { ModalPerfil: 1, LogoutModal: 1 },
   'src/components/Socios/Socios.jsx': { ModalExportarGlobal: 1, CrudModal: 2, InfoModal: 1, ModalMotivoGlobal: 1, ModalEliminarGlobal: 2 },
@@ -660,6 +662,7 @@ test.describe('Release gate · cobertura funcional total', () => {
       contable: ['09-contable.spec.js', ['Registrar ingreso', 'Editar ingreso', 'Registrar egreso', 'Editar egreso', 'Detalle mensual contable', 'Agregar persona o proveedor']],
       shell: ['01-navegacion.spec.js', ['Perfil de usuario']],
       logout: ['01-login.spec.js', ['Confirmar cierre de sesión']],
+      facturacion: ['15-facturacion-arca.spec.js', ['Comprobantes fiscales', 'Revertir pago facturado', 'Resultado de la facturación', 'Confirmar pago']],
     };
 
     for (const [moduleName, [specName, tokens]] of Object.entries(modalEvidenceByModule)) {

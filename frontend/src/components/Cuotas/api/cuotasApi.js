@@ -1,4 +1,4 @@
-import { apiGet, apiPost } from "../../_shared/api/apiClient";
+import { apiDownload, apiGet, apiPost } from "../../_shared/api/apiClient";
 
 export const cuotasApi = {
   listar: (params) => apiGet("cuotas_listar", params),
@@ -15,4 +15,17 @@ export const cuotasApi = {
   condonarPago: (payload) => apiPost("cuotas_condonar_pago", payload),
   eliminarPago: (idPago) =>
     apiPost("cuotas_eliminar_pago", { id_pago: idPago }),
+
+  // Facturación electrónica (Factura C / Nota de Crédito C). El backend
+  // determina importes, receptor, tipo, punto de venta, numeración y CAE.
+  estadoFacturacion: () => apiGet("facturacion_estado"),
+  comprobantesFiscales: (params) => apiGet("facturacion_comprobantes", params),
+  revertirPagoFacturado: (payload) => apiPost("facturacion_revertir_pago", payload),
+  reintentarComprobante: (idComprobante, revision) =>
+    apiPost("facturacion_reintentar", { id_comprobante: idComprobante, revision_rechazo: revision }),
+  descargarComprobanteFiscal: (idComprobante, descargar = false) =>
+    apiDownload("facturacion_comprobante_pdf", {
+      id_comprobante: idComprobante,
+      ...(descargar ? { descargar: 1 } : {}),
+    }),
 };

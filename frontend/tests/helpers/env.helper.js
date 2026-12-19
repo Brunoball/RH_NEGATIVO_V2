@@ -123,6 +123,7 @@ function loadTestEnv(rootDir = path.resolve(__dirname, '..', '..')) {
   const apiUrl = normalizeUrl(active[0]);
   if (!apiUrl) throw new Error('REACT_APP_API_URL está vacía en frontend/.env.');
   const environment = validateSelectedApi(apiUrl);
+  if (environment !== 'local') throw new Error('Ejecutá Playwright sólo en la instancia local aislada.');
 
   // La SPA SIEMPRE se sirve localmente durante Playwright. Sólo cambia la API.
   const baseUrl = normalizeUrl(process.env.PW_LOCAL_BASE_URL || 'http://localhost:3000');

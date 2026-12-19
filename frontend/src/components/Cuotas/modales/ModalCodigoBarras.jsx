@@ -12,6 +12,8 @@ import {
 import CrudModal from "../../Global/Modales/CrudModal";
 import ModalEliminarGlobal from "../../Global/Modales/ModalEliminarGlobal";
 import { cuotasApi } from "../api/cuotasApi";
+import { createIdempotencyTracker } from "../../_shared/utils/idempotencia";
+import "./ModalFacturaPago.css";
 import "./ModalCodigoBarras.css";
 
 const SCAN_DEBOUNCE_MS = 280;
@@ -92,8 +94,12 @@ export default function ModalCodigoBarras({
   onClose,
   mediosPago = [],
   onSaved,
+  facturacion = null,
 }) {
   const inputRef = useRef(null);
+  const saveBusy = useRef(false);
+  const idempotencyRef = useRef(createIdempotencyTracker());
+  const [facturar, setFacturar] = useState(Boolean(facturacion?.disponible));
   const requestIdRef = useRef(0);
   const [code, setCode] = useState("");
   const [parsed, setParsed] = useState(null);
@@ -146,6 +152,8 @@ export default function ModalCodigoBarras({
     setAmount("");
     setCustomAmount(false);
     setConfirmAction(null);
+    // Cada lectura vuelve al valor por defecto: facturar cuando está disponible.
+    setFacturar(Boolean(facturacion?.disponible));
     window.setTimeout(() => inputRef.current?.focus(), 0);
   };
 
@@ -153,6 +161,10 @@ export default function ModalCodigoBarras({
     if (!open) return;
     reset();
   }, [open]);
+
+  useEffect(() => {
+    if (open) setFacturar(Boolean(facturacion?.disponible));
+  }, [facturacion?.disponible, open]);
 
   useEffect(() => {
     if (!open || !defaultMediumId) return;
@@ -261,9 +273,35 @@ export default function ModalCodigoBarras({
     return latest;
   };
 
+  // Mismo servicio fiscal que el pago normal: el backend decide importes,
+  // receptor y numeración. La clave evita duplicar cobros/facturas.
+  const registerPayment = async () => {
+    const payload = {
+      id_socio: parsed.partnerId,
+      anio: parsed.year,
+      mes: parsed.periodId,
+      fecha_pago: localToday(),
+      monto: Number(amount),
+      id_medio_pago: Number(mediumId),
+      aplicar_familia: false,
+    };
+    const invoice = Boolean(facturacion?.disponible && facturar);
+    if (!invoice) return cuotasApi.registrarPago(payload);
+    const fiscalPayload = { ...payload, facturar: true };
+    try {
+      return await cuotasApi.registrarPago({
+        ...fiscalPayload,
+        idempotency_key: idempotencyRef.current.keyFor(fiscalPayload),
+      });
+    } catch (requestError) {
+      idempotencyRef.current.markUncertain(requestError);
+      throw requestError;
+    }
+  };
+
   const save = async ({ condoned }) => {
     if (!parsed || !principal) throw new Error("El código no está listo.");
-    if (saving) throw new Error("La operación ya se está procesando.");
+    if (saving || saveBusy.current) throw new Error("La operación ya se está procesando.");
     if (!condoned && !mediumId) {
       throw new Error("Seleccioná el medio de pago.");
     }
@@ -271,6 +309,7 @@ export default function ModalCodigoBarras({
       throw new Error("El monto debe ser mayor a cero.");
     }
 
+    saveBusy.current = true;
     setSaving(true);
     setError("");
     try {
@@ -282,16 +321,9 @@ export default function ModalCodigoBarras({
             mes: parsed.periodId,
             fecha_condonacion: localToday(),
           })
-        : await cuotasApi.registrarPago({
-            id_socio: parsed.partnerId,
-            anio: parsed.year,
-            mes: parsed.periodId,
-            fecha_pago: localToday(),
-            monto: Number(amount),
-            id_medio_pago: Number(mediumId),
-            aplicar_familia: false,
-          });
+        : await registerPayment();
 
+      idempotencyRef.current.reset();
       try {
         const refresh = onSaved?.({
           type: condoned ? "condoned" : "paid",
@@ -308,6 +340,7 @@ export default function ModalCodigoBarras({
       setError(message);
       throw new Error(message);
     } finally {
+      saveBusy.current = false;
       setSaving(false);
     }
   };
@@ -476,6 +509,21 @@ export default function ModalCodigoBarras({
                   <span>Monto personalizado</span>
                 </label>
 
+                <label
+                  className={`cuotas-invoice-option ${facturacion?.disponible ? "" : "is-disabled"}`}
+                  title={facturacion?.disponible ? "Emitir Factura C al registrar el pago" : facturacion?.motivo || "Facturación no disponible"}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(facturacion?.disponible && facturar)}
+                    disabled={!facturacion?.disponible || saving}
+                    onChange={(event) => setFacturar(event.target.checked)}
+                    aria-label="Facturar pago"
+                  />
+                  <span>Facturar pago</span>
+                  {facturacion?.simulado ? <small>(simulado)</small> : null}
+                </label>
+
                 {customAmount ? (
                   <label>
                     <span>Monto personalizado</span>
@@ -544,7 +592,9 @@ export default function ModalCodigoBarras({
             mensaje:
               action === "condone"
                 ? "Cuota condonada correctamente."
-                : "Período pagado correctamente.",
+                : response?.facturacion
+                  ? response.mensaje
+                  : "Período pagado correctamente.",
           };
         }}
         title={confirmAction === "condone" ? "Condonar cuota" : "Confirmar pago"}
@@ -566,6 +616,9 @@ export default function ModalCodigoBarras({
           { label: "Socio", value: principal?.denominacion },
           { label: "Período", value: `${periodLabel(parsed?.periodId)} / ${parsed?.year || "—"}` },
           { label: "Importe", value: confirmAction === "condone" ? money(0) : money(amount) },
+          ...(confirmAction === "pay"
+            ? [{ label: "Factura C", value: facturacion?.disponible && facturar ? "Se emitirá al registrar" : "No se emitirá" }]
+            : []),
         ]}
       />
     </>

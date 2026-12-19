@@ -136,6 +136,12 @@ final class TestingCleanup
             'login_auditoria' => 0,
             'auditoria' => 0,
             'usuarios' => 0,
+            'fe_eventos' => 0,
+            'fe_comprobante_lineas' => 0,
+            'fe_comprobantes' => 0,
+            'fe_operaciones' => 0,
+            'fe_mock_arca' => 0,
+            'fe_documentos_simulados' => 0,
         ];
         $skipped = [];
         $contableFiles = [];
@@ -259,10 +265,46 @@ final class TestingCleanup
                 $contableFiles = array_values(array_unique($contableFiles));
             }
 
+            // Facturación: Playwright sólo puede generar comprobantes del entorno
+            // MOCK (simulado). Los comprobantes reales nunca se seleccionan.
+            $fiscalTables = self::tableExists($db, 'fe_comprobantes');
+            $mockComprobantes = [];
+            $mockOperations = [];
+            $mockPayments = [];
+            if ($fiscalTables) {
+                $mockComprobantes = self::ids($db, "SELECT id_comprobante FROM fe_comprobantes WHERE entorno = 'MOCK'");
+                $mockOperations = self::ids($db, "SELECT id_operacion FROM fe_operaciones WHERE entorno = 'MOCK'");
+                if ($mockComprobantes !== []) {
+                    $mockPayments = self::ids(
+                        $db,
+                        'SELECT DISTINCT id_pago_origen FROM fe_comprobante_lineas WHERE id_comprobante IN ('
+                        . self::placeholders(count($mockComprobantes)) . ')',
+                        $mockComprobantes
+                    );
+                }
+                // Un comprobante REAL vinculado a un socio E2E jamás debería existir.
+                // Si existiera, la limpieza se detiene (fail-closed) sin borrar nada.
+                if ($testSocios !== []) {
+                    $real = self::ids(
+                        $db,
+                        "SELECT DISTINCT c.id_comprobante FROM fe_comprobantes c
+                         INNER JOIN fe_comprobante_lineas l ON l.id_comprobante = c.id_comprobante
+                         WHERE c.entorno <> 'MOCK' AND l.id_socio IN (" . self::placeholders(count($testSocios)) . ')',
+                        $testSocios
+                    );
+                    if ($real !== []) {
+                        throw new RuntimeException('Se detectaron comprobantes fiscales reales asociados a socios E2E. Limpieza abortada.');
+                    }
+                }
+            }
+
             // Guardamos las referencias de auditoría ANTES de borrar las entidades.
             // También se elimina toda auditoría generada por el usuario temporal E2E,
             // lo que cubre incluso entidades que el propio test ya eliminó definitivamente.
             $auditReferences = [
+                'fe_comprobantes' => $mockComprobantes,
+                'fe_operaciones' => $mockOperations,
+                'pagos' => $mockPayments,
                 'socios' => $testSocios,
                 'familias' => $testFamilies,
                 'categoria' => $testCategories,
@@ -304,6 +346,30 @@ final class TestingCleanup
                     $auditUserColumn,
                     $testUsers
                 );
+            }
+
+            // 0) Facturación simulada: eventos, líneas, comprobantes, operaciones y
+            // libro del simulador. Debe ir antes de pagos (FK de líneas a pagos).
+            if ($fiscalTables) {
+                if ($mockComprobantes !== []) {
+                    $counts['fe_eventos'] += self::deleteByIds($db, 'fe_eventos', 'id_comprobante', $mockComprobantes);
+                    $counts['fe_comprobante_lineas'] += self::deleteByIds($db, 'fe_comprobante_lineas', 'id_comprobante', $mockComprobantes);
+                    // Primero las Notas de Crédito (referencian a sus facturas).
+                    $statement = $db->prepare(
+                        "DELETE FROM fe_comprobantes WHERE entorno = 'MOCK' AND id_comprobante_asociado IS NOT NULL"
+                    );
+                    $statement->execute();
+                    $counts['fe_comprobantes'] += $statement->rowCount();
+                    $statement = $db->prepare("DELETE FROM fe_comprobantes WHERE entorno = 'MOCK'");
+                    $statement->execute();
+                    $counts['fe_comprobantes'] += $statement->rowCount();
+                }
+                if ($mockOperations !== []) {
+                    $counts['fe_operaciones'] += self::deleteByIds($db, 'fe_operaciones', 'id_operacion', $mockOperations);
+                }
+                if (self::tableExists($db, 'fe_mock_arca')) {
+                    $counts['fe_mock_arca'] += (int)$db->exec('DELETE FROM fe_mock_arca');
+                }
             }
 
             // 1) Familias y vínculos. Se eliminan también vínculos hacia socios E2E
@@ -512,6 +578,11 @@ final class TestingCleanup
                 ];
             }
             $counts['contable_archivos'] += self::deleteContableFiles($contableFiles);
+            if ($fiscalTables) {
+                // Sólo documentos simulados del almacenamiento local privado (nunca R2).
+                require_once __DIR__ . '/../facturacion/fiscal_storage.php';
+                $counts['fe_documentos_simulados'] += LocalMockStorage::purgeAll();
+            }
         } catch (Throwable $error) {
             if ($db->inTransaction()) $db->rollBack();
             throw $error;

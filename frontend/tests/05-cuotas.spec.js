@@ -13,6 +13,7 @@ const {
   deletePayment,
   paymentPayload,
   quotaCatalogs,
+  keepPaymentWithoutInvoice,
 } = require('./helpers/cuotas.helper');
 
 function rowByText(page, text) {
@@ -1749,6 +1750,7 @@ test.describe('Cuotas · UI', () => {
 
     await dialog.getByRole('tab', { name: /Meses a pagar/ }).click();
     await dialog.getByLabel('Medio de pago *').selectOption(String(catalogs.medium.id_medio_pago));
+    await keepPaymentWithoutInvoice(dialog);
     await dialog.getByRole('button', { name: /Registrar pago familiar/ }).click();
 
     const receipt = page.getByRole('dialog', { name: 'Registro de pagos' });
@@ -1844,6 +1846,7 @@ test.describe('Cuotas · UI', () => {
     await expect(familyToggle).toBeChecked();
     await dialog.getByRole('tab', { name: /Meses a pagar/ }).click();
     await dialog.getByLabel('Medio de pago *').selectOption(String(catalogs.medium.id_medio_pago));
+    await keepPaymentWithoutInvoice(dialog);
     await dialog.getByRole('button', { name: /Registrar pago familiar/ }).click();
 
     const receipt = page.getByRole('dialog', { name: 'Registro de pagos' });
@@ -1965,6 +1968,7 @@ test.describe('Cuotas · UI', () => {
     await expect(familyToggle).toBeChecked();
     await dialog.getByRole('tab', { name: /Meses a pagar/ }).click();
     await dialog.getByLabel('Medio de pago *').selectOption(String(catalogs.medium.id_medio_pago));
+    await keepPaymentWithoutInvoice(dialog);
     await dialog.getByRole('button', { name: /Registrar pago familiar \(1 cuota\)/ }).click();
 
     const receipt = page.getByRole('dialog', { name: 'Registro de pagos' });
@@ -2002,6 +2006,7 @@ test.describe('Cuotas · UI', () => {
     await row.getByRole('button', { name: `Registrar pago de ${socio.data.nombre}` }).click();
     let paymentDialog = page.getByRole('dialog').filter({ hasText: socio.data.nombre }).last();
     await paymentDialog.getByLabel('Medio de pago *').selectOption(String(catalogs.medium.id_medio_pago));
+    await keepPaymentWithoutInvoice(paymentDialog);
     await paymentDialog.getByRole('button', { name: 'Registrar pago', exact: true }).click();
     const receipt = page.getByRole('dialog', { name: 'Registro de pagos' });
     await expect(receipt).toContainText('Pago realizado con éxito');
@@ -2055,6 +2060,7 @@ test.describe('Cuotas · UI', () => {
 
     const dialog = page.getByRole('dialog', { name: 'Registrar pagos seleccionados' });
     await dialog.getByLabel('Medio de pago *').selectOption(String(catalogs.medium.id_medio_pago));
+    await keepPaymentWithoutInvoice(dialog);
     await dialog.getByRole('button', { name: 'Registrar 2 pagos' }).click();
     const receipt = page.getByRole('dialog', { name: 'Registro de pagos' });
     await expect(receipt).toContainText(a.data.nombre);
@@ -2136,6 +2142,7 @@ test.describe('Cuotas · UI', () => {
     // Fecha y medio de pago pertenecen a "Meses a pagar".
     await dialog.getByRole('tab', { name: /Meses a pagar/ }).click();
     await dialog.getByLabel('Medio de pago *').selectOption(String(catalogs.medium.id_medio_pago));
+    await keepPaymentWithoutInvoice(dialog);
     await dialog.getByRole('button', { name: 'Registrar pago', exact: true }).click();
 
     const receipt = page.getByRole('dialog', { name: 'Registro de pagos' });
@@ -2487,6 +2494,7 @@ test.describe('Cuotas · UI', () => {
     await customInput.fill('2777,77');
     const mediumSelect = dialog.locator('label').filter({ hasText: 'Medio de pago' }).getByRole('combobox');
     await mediumSelect.selectOption(String(first.catalogs.medium.id_medio_pago));
+    await keepPaymentWithoutInvoice(dialog);
     await dialog.getByRole('button', { name: 'Registrar pago', exact: true }).click();
     let confirm = page.getByRole('dialog', { name: 'Confirmar pago' });
     await confirm.getByRole('button', { name: 'Registrar pago', exact: true }).click();

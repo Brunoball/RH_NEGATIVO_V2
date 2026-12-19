@@ -17,6 +17,8 @@ const protectedActions = [
   ['cuotas_registrar_inscripcion', 'POST'], ['cuotas_condonar_inscripcion', 'POST'], ['cuotas_eliminar_inscripcion', 'POST'],
   ['cuotas_registrar_pago', 'POST'], ['cuotas_registrar_pagos', 'POST'], ['cuotas_condonar_pago', 'POST'], ['cuotas_eliminar_pago', 'POST'],
   ['cuotas_registrar_cobro', 'POST'], ['cuotas_anular', 'POST'],
+  ['facturacion_estado', 'GET'], ['facturacion_comprobantes', 'GET'], ['facturacion_comprobante_pdf', 'GET'],
+  ['facturacion_revertir_pago', 'POST'], ['facturacion_reintentar', 'POST'],
   ['configuracion_obtener', 'GET'], ['configuracion_lista_guardar', 'POST'], ['configuracion_lista_eliminar', 'POST'],
   ['configuracion_lista_baja', 'POST'], ['configuracion_lista_reactivar', 'POST'], ['configuracion_lista_eliminar_definitivo', 'POST'],
   ['usuarios_listar', 'GET'], ['usuarios_guardar', 'POST'], ['usuarios_cambiar_estado', 'POST'], ['usuarios_eliminar', 'POST'],

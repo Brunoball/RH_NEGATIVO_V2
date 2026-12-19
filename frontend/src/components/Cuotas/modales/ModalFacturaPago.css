@@ -1,0 +1,187 @@
+.fiscal-docs-modal.entity-modal {
+  width: min(820px, 100%);
+}
+
+.fiscal-docs-modal .entity-modal__body {
+  display: grid;
+  gap: 12px;
+}
+
+.fiscal-docs__list {
+  display: grid;
+  gap: 12px;
+}
+
+.fiscal-docs__empty {
+  margin: 0;
+  padding: 18px;
+  border: 1px dashed var(--mov-border);
+  border-radius: 12px;
+  color: #5b6473;
+  text-align: center;
+}
+
+.fiscal-docs__alert {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--balto-action) 8%, #fff);
+  border: 1px solid color-mix(in srgb, var(--balto-action) 30%, #fff);
+  font-size: 13px;
+}
+
+.fiscal-docs__alert.is-error {
+  background: #fdecec;
+  border-color: #f3b4b4;
+  color: #8a1c1c;
+}
+
+.fiscal-doc {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--mov-border);
+  border-left: 4px solid #9aa4b2;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.fiscal-doc.is-ok { border-left-color: #2e8b57; }
+.fiscal-doc.is-pending { border-left-color: #d08a00; }
+.fiscal-doc.is-error { border-left-color: #c62828; }
+.fiscal-doc.is-voided { border-left-color: #6b7280; }
+
+.fiscal-doc--nested {
+  background: #fafbfc;
+}
+
+.fiscal-doc__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.fiscal-doc__header > div {
+  display: grid;
+  gap: 2px;
+}
+
+.fiscal-doc__type {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #5b6473;
+}
+
+.fiscal-doc__mock {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: #fdecec;
+  color: #8a1c1c;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.fiscal-doc__status {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #eef1f5;
+  color: #374151;
+}
+
+.fiscal-doc__status.is-ok { background: #e6f4ec; color: #1f6b43; }
+.fiscal-doc__status.is-pending { background: #fff4dd; color: #8a5a00; }
+.fiscal-doc__status.is-error { background: #fdecec; color: #8a1c1c; }
+
+.fiscal-doc__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 14px;
+  margin: 0;
+}
+
+.fiscal-doc__grid div { min-width: 0; }
+.fiscal-doc__grid dt { font-size: 11px; color: #6b7280; text-transform: uppercase; }
+.fiscal-doc__grid dd { margin: 2px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+
+.fiscal-doc__note,
+.fiscal-doc__message {
+  margin: 0;
+  font-size: 13px;
+}
+
+.fiscal-doc__message.is-error { color: #8a1c1c; }
+.fiscal-doc__message.is-pending { color: #8a5a00; }
+
+.fiscal-doc__lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--mov-border);
+}
+
+.fiscal-doc__lines li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--mov-border);
+  font-size: 13px;
+}
+
+.fiscal-doc__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.fiscal-doc__credit {
+  display: grid;
+  gap: 10px;
+}
+
+.cuotas-invoice-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cuotas-invoice-option input { width: 16px; height: 16px; }
+.cuotas-invoice-option.is-disabled { opacity: 0.6; cursor: not-allowed; }
+.cuotas-invoice-option small { font-weight: 400; color: #6b7280; }
+
+.fiscal-result {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--mov-border);
+  font-size: 13px;
+}
+
+.fiscal-result.is-ok { background: #e6f4ec; border-color: #b9dfc8; }
+.fiscal-result.is-pending { background: #fff4dd; border-color: #f1d79a; }
+.fiscal-result.is-error { background: #fdecec; border-color: #f3b4b4; }
+.fiscal-result ul { margin: 0; padding-left: 18px; }
+
+.fiscal-reversal-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .fiscal-doc__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.mov-iconBtn.cuotas-invoice-btn { color: #1f6b43; }
+.mov-iconBtn.cuotas-invoice-btn.is-pending { color: #8a5a00; }

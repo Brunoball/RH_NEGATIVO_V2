@@ -10,6 +10,7 @@ import {
   faUsers,
 } from "@fortawesome/free-solid-svg-icons";
 import CrudModal from "../../Global/Modales/CrudModal";
+import "./ModalFacturaPago.css";
 import {
   EntityTabs,
   FloatingField,
@@ -151,6 +152,9 @@ export default function ModalPagoCuota({
   updateMonthCustomAmount,
   updateRegistrationAmount,
   updateBatchAmountOption,
+  facturacion = null,
+  facturar = false,
+  setFacturar = () => {},
 }) {
   const [activePaymentTab, setActivePaymentTab] = useState("periods");
   const [familyExpanded, setFamilyExpanded] = useState(false);
@@ -341,6 +345,23 @@ export default function ModalPagoCuota({
                   ? "Contado anual seleccionado"
                   : `${selectedMonthIds.length} ${selectedMonthIds.length === 1 ? "período seleccionado" : "períodos seleccionados"}`}
           </small>
+          {!registrationTabActive ? (
+            <label
+              className={`cuotas-invoice-option ${facturacion?.disponible ? "" : "is-disabled"}`}
+              title={facturacion?.disponible ? "Emitir Factura C al registrar el pago" : facturacion?.motivo || "Facturación no disponible"}
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(facturacion?.disponible && facturar)}
+                disabled={!facturacion?.disponible || saving}
+                onChange={(event) => setFacturar(event.target.checked)}
+                aria-label="Facturar pago"
+              />
+              <span>Facturar pago</span>
+              {facturacion?.simulado ? <small>(simulado)</small> : null}
+              {!facturacion?.disponible && facturacion?.motivo ? <small>{facturacion.motivo}</small> : null}
+            </label>
+          ) : null}
         </div>
       }
       modalClassName={`cuotas-payment-modal cuotas-modal--payment ${paymentMode === "multiple" ? "cuotas-modal--batch" : ""}`.trim()}

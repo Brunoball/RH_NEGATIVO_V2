@@ -11,6 +11,7 @@ final class TestingSafety
         'medios_pago', 'periodo', 'pagos', 'pagos_inscripcion',
         'contable_opciones', 'contable_ingresos', 'contable_egresos',
         'sis_usuarios', 'sis_sesiones', 'sis_login_auditoria', 'auditoria',
+        'fe_operaciones', 'fe_comprobantes', 'fe_comprobante_lineas', 'fe_eventos',
     ];
 
     public static function probe(): never
@@ -129,6 +130,7 @@ final class TestingSafety
             'contable_opciones' => self::tableExists($db, 'contable_opciones') ? self::ids($db, "SELECT id_opcion FROM contable_opciones WHERE nombre LIKE 'PW E2E CT %' OR nombre LIKE 'PW EEE CT %'") : [],
             'contable_ingresos' => self::tableExists($db, 'contable_ingresos') ? self::ids($db, "SELECT id_ingreso FROM contable_ingresos WHERE proveedor LIKE 'PW E2E CT %' OR proveedor LIKE 'PW EEE CT %' OR categoria LIKE 'PW E2E CT %' OR categoria LIKE 'PW EEE CT %' OR concepto LIKE 'PW E2E CT %' OR concepto LIKE 'PW EEE CT %' OR detalle LIKE 'PW E2E CONTABLE %'") : [],
             'contable_egresos' => self::tableExists($db, 'contable_egresos') ? self::ids($db, "SELECT id_egreso FROM contable_egresos WHERE proveedor LIKE 'PW E2E CT %' OR proveedor LIKE 'PW EEE CT %' OR categoria LIKE 'PW E2E CT %' OR categoria LIKE 'PW EEE CT %' OR concepto LIKE 'PW E2E CT %' OR concepto LIKE 'PW EEE CT %' OR detalle LIKE 'PW E2E CONTABLE %' OR numero_comprobante LIKE 'PW-E2E-%'") : [],
+            'fe_mock' => self::tableExists($db, 'fe_comprobantes') ? self::ids($db, "SELECT id_comprobante FROM fe_comprobantes WHERE entorno = 'MOCK'") : [],
         ];
     }
 
@@ -168,6 +170,10 @@ final class TestingSafety
                 || str_starts_with(strtolower((string)($row['usuario'] ?? '')), 'pw_e2e_')
                 || str_starts_with((string)($row['user_agent'] ?? ''), 'PW-RH-E2E-'),
             'auditoria' => $in('usuarios', $row['id_usuario'] ?? null) || $containsMarker($row) || self::auditReferencesE2E($row, $sets),
+            // Facturación: Playwright sólo genera datos del entorno MOCK.
+            'fe_operaciones', 'fe_comprobantes' => ($row['entorno'] ?? '') === 'MOCK',
+            'fe_comprobante_lineas' => $in('socios', $row['id_socio'] ?? null) || in_array((int)($row['id_comprobante'] ?? 0), $sets['fe_mock'] ?? [], true),
+            'fe_eventos' => in_array((int)($row['id_comprobante'] ?? 0), $sets['fe_mock'] ?? [], true),
             default => $containsMarker($row),
         };
     }

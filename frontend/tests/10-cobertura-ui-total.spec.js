@@ -9,6 +9,7 @@ const {
   deletePayment,
   paymentPayload,
   quotaCatalogs,
+  keepPaymentWithoutInvoice,
 } = require('./helpers/cuotas.helper');
 const { socioData } = require('./fixtures/socios.fixture');
 const { lettersFromSuffix, todayIso, uniqueSuffix } = require('./helpers/data.helper');
@@ -225,6 +226,7 @@ test.describe('Cobertura UI total · huecos funcionales', () => {
     await expect(blockedBimonthly).toBeDisabled();
 
     await paymentDialog.getByLabel('Medio de pago *').selectOption(String(catalogs.medium.id_medio_pago));
+    await keepPaymentWithoutInvoice(paymentDialog);
     await paymentDialog.getByRole('button', { name: 'Registrar pago', exact: true }).click();
 
     const receipt = page.getByRole('dialog', { name: 'Registro de pagos' });

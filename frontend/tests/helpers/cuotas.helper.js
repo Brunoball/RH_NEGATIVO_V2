@@ -58,6 +58,16 @@ function paymentPayload({ socioId, periodId, mediumId, year = currentYear(), amo
   };
 }
 
+// Desde la Etapa 1 de facturación el checkbox "Facturar pago" aparece marcado
+// por defecto cuando la facturación (simulada en E2E) está disponible. Las
+// pruebas anteriores verifican el flujo económico SIN factura: lo desmarcan de
+// forma explícita para conservar exactamente lo que validaban.
+async function keepPaymentWithoutInvoice(scope) {
+  const option = scope.getByRole('checkbox', { name: 'Facturar pago' }).first();
+  if (!(await option.count())) return;
+  if (await option.isEnabled() && await option.isChecked()) await option.uncheck();
+}
+
 async function deletePayment(request, id, action = 'cuotas_eliminar_pago') {
   if (!id) return;
   await apiCall(request, action, { method: 'POST', data: { id_pago: id } });
@@ -68,6 +78,7 @@ module.exports = {
   createQuotaSocio,
   currentYear,
   deletePayment,
+  keepPaymentWithoutInvoice,
   paymentPayload,
   quotaCatalogs,
 };

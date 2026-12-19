@@ -94,6 +94,7 @@ export default function ModalComprobantePago({
   onClose,
   onPrint,
   onExportPdf,
+  facturacion = null,
 }) {
   if (!open || !comprobante) return null;
 
@@ -149,6 +150,37 @@ export default function ModalComprobantePago({
           <strong>{summary.medium}</strong>
         </article>
       </section>
+
+      {facturacion ? (
+        <section
+          className={`fiscal-result ${
+            facturacion.estado === "AUTORIZADO"
+              ? "is-ok"
+              : facturacion.estado === "RECHAZADO"
+                ? "is-error"
+                : "is-pending"
+          }`}
+          role="status"
+          aria-label="Resultado de la facturación"
+        >
+          <strong>{facturacion.mensaje}</strong>
+          <ul>
+            {(facturacion.comprobantes || []).map((doc) => (
+              <li key={doc.id_comprobante}>
+                {doc.tipo}
+                {doc.numero_formateado ? ` N° ${doc.numero_formateado}` : ""} · {doc.receptor} ·{" "}
+                {doc.estado_fiscal_label}
+                {doc.cae ? ` · CAE ${doc.cae}` : ""}
+                {doc.simulado ? " · SIMULADO" : ""}
+              </li>
+            ))}
+          </ul>
+          <small>
+            El comprobante de abajo es el cupón interno de RH Negativo (no fiscal). La factura
+            se consulta con el ícono de ojo en la pestaña Pagados.
+          </small>
+        </section>
+      ) : null}
 
       {isBulkPayment && (
         <p className="payment-receipt-bulk-note">

@@ -2,17 +2,23 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/cuotas_consultas.php';
+require_once __DIR__ . '/../facturacion/fiscal_repositorio.php';
 
 abstract class CuotasRegistros extends CuotasConsultas
 {
-    protected static function registrarPagosDatos(array $auth, array $body): array
+    /**
+     * @param array{antes?:callable,despues?:callable}|null $fiscalHooks
+     *   Ganchos opcionales de facturación ejecutados DENTRO de la transacción
+     *   del cobro. Sin ganchos el comportamiento es idéntico al anterior.
+     */
+    protected static function registrarPagosDatos(array $auth, array $body, ?array $fiscalHooks = null): array
     {
         $db = $auth['db'];
         self::validarEsquema($db);
         $date = self::fechaPago($body['fecha_pago'] ?? date('Y-m-d'));
         $medium = self::medioPago($db, $body['id_medio_pago'] ?? null);
         $targets = self::normalizarObjetivos($db, $body, $date);
-        return self::guardarObjetivos($auth, $targets, $date, $medium, false, null);
+        return self::guardarObjetivos($auth, $targets, $date, $medium, false, null, $fiscalHooks);
     }
 
     protected static function registrarInscripcionDatos(array $auth, array $body, bool $condoned = false): array
@@ -297,6 +303,28 @@ abstract class CuotasRegistros extends CuotasConsultas
                     'MOVIMIENTO_HISTORICO_PROTEGIDO',
                     409
                 );
+            }
+
+            // Blindaje fiscal: un pago vinculado a una factura no se elimina por
+            // este camino. Con factura autorizada se exige Nota de Crédito C.
+            if (FiscalRepo::tablasDisponibles($db)) {
+                $fiscalLink = FiscalRepo::lineaActivaPorPago($db, $paymentId, true);
+                if ($fiscalLink !== null) {
+                    if ((string)$fiscalLink['estado_fiscal'] === 'AUTORIZADO') {
+                        api_error(
+                            'Este pago tiene una Factura C autorizada. Para revertirlo debe emitirse una Nota de Crédito C.',
+                            'PAGO_FACTURADO_REQUIERE_NC',
+                            409,
+                            ['id_comprobante' => (int)$fiscalLink['id_comprobante']]
+                        );
+                    }
+                    api_error(
+                        'La facturación de este pago está en curso o requiere revisión. No se puede eliminar hasta que se resuelva.',
+                        'FACTURACION_EN_CURSO',
+                        409,
+                        ['id_comprobante' => (int)$fiscalLink['id_comprobante']]
+                    );
+                }
             }
 
             $delete = $db->prepare('DELETE FROM pagos WHERE id_pago = ?');
@@ -605,7 +633,8 @@ abstract class CuotasRegistros extends CuotasConsultas
         string $date,
         ?array $medium,
         bool $condoned,
-        ?string $reason
+        ?string $reason,
+        ?array $fiscalHooks = null
     ): array {
         $db = $auth['db'];
 
@@ -645,8 +674,11 @@ abstract class CuotasRegistros extends CuotasConsultas
                 $medium,
                 $condoned,
                 $reason,
-                $partnerIds
+                $partnerIds,
+                $fiscalHooks
             ): array {
+            if (isset($fiscalHooks['antes'])) ($fiscalHooks['antes'])($db, $partnerIds);
+
             // El bloqueo por socio serializa pagos simultáneos incluso si una
             // instalación histórica aún no tiene un índice UNIQUE en pagos.
             $statement = $db->prepare(
@@ -925,9 +957,11 @@ abstract class CuotasRegistros extends CuotasConsultas
                 );
             }
 
+
+
             $code = self::codigoOperacion($condoned ? 'COND' : 'PAGO', $ids);
             $people = implode(' · ', array_values(array_unique(array_column($lines, 'socio'))));
-            return [
+            $response = [
                 'items' => $lines,
                 'comprobante' => [
                     'operacion' => [
@@ -947,6 +981,8 @@ abstract class CuotasRegistros extends CuotasConsultas
                     'lineas' => $lines,
                 ],
             ];
+            if (isset($fiscalHooks['despues'])) ($fiscalHooks['despues'])($db, $lines, $response);
+            return $response;
             });
         } catch (Throwable $error) {
             // La restricción UNIQUE de la base es la última barrera ante

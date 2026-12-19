@@ -1,0 +1,278 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import {
+  faArrowsRotate,
+  faDownload,
+  faEye,
+  faFileInvoice,
+} from "@fortawesome/free-solid-svg-icons";
+import CrudModal from "../../Global/Modales/CrudModal";
+import { cuotasApi } from "../api/cuotasApi";
+import "./ModalFacturaPago.css";
+
+const MONEY = new Intl.NumberFormat("es-AR", {
+  style: "currency",
+  currency: "ARS",
+  minimumFractionDigits: 2,
+});
+const money = (value) => MONEY.format(Number(value || 0));
+const isoDate = (value) => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ""));
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : "—";
+};
+
+const tone = (doc) => {
+  if (doc.estado_fiscal === "AUTORIZADO") return doc.anulada ? "is-voided" : "is-ok";
+  if (doc.estado_fiscal === "RECHAZADO") return "is-error";
+  if (doc.estado_fiscal === "CONFLICTO") return "is-error";
+  return "is-pending";
+};
+
+function DocumentActions({ doc, writable, busy, onOpen, onDownload, onRetry }) {
+  return (
+    <div className="fiscal-doc__actions">
+      {doc.documento_disponible ? (
+        <>
+          <button
+            type="button"
+            className="mov-btn mov-btn--ghost"
+            onClick={() => onOpen(doc)}
+            disabled={busy}
+            aria-label={`Ver PDF de ${doc.tipo} ${doc.numero_formateado}`}
+          >
+            <FontAwesomeIcon icon={faEye} /> Ver PDF
+          </button>
+          <button
+            type="button"
+            className="mov-btn mov-btn--ghost"
+            onClick={() => onDownload(doc)}
+            disabled={busy}
+            aria-label={`Descargar PDF de ${doc.tipo} ${doc.numero_formateado}`}
+          >
+            <FontAwesomeIcon icon={faDownload} /> Descargar
+          </button>
+        </>
+      ) : null}
+      {writable && doc.correccion && doc.estado_fiscal === "RECHAZADO" ? (
+        <button type="button" className="mov-btn" disabled={busy} onClick={() => onRetry(doc)}>
+          <FontAwesomeIcon icon={faArrowsRotate} /> Facturar pago existente
+        </button>
+      ) : null}
+      {writable && doc.requiere_atencion && doc.estado_fiscal !== "CONFLICTO" ? (
+        <button
+          type="button"
+          className="mov-btn"
+          onClick={() => onRetry(doc)}
+          disabled={busy}
+        >
+          <FontAwesomeIcon icon={faArrowsRotate} />
+          {doc.estado_reversion === "PENDIENTE" && doc.autorizado ? " Completar reversión"
+            : doc.autorizado ? " Reintentar documento"
+            : doc.estado_fiscal === "PENDIENTE" ? " Procesar emisión" : " Conciliar con ARCA"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function FiscalDocument({ doc, writable, busy, onOpen, onDownload, onRetry, nested = false }) {
+  return (
+    <article className={`fiscal-doc ${tone(doc)} ${nested ? "fiscal-doc--nested" : ""}`}>
+      <header className="fiscal-doc__header">
+        <div>
+          <span className="fiscal-doc__type">
+            <FontAwesomeIcon icon={faFileInvoice} /> {doc.tipo}
+            {doc.simulado ? <em className="fiscal-doc__mock">SIMULADO</em> : null}
+          </span>
+          <strong>
+            {doc.numero_formateado ? `N° ${doc.numero_formateado}` : "Sin número asignado"}
+          </strong>
+        </div>
+        <span className={`fiscal-doc__status ${tone(doc)}`}>
+          {doc.anulada ? "Anulada por Nota de Crédito" : doc.estado_fiscal_label}
+        </span>
+      </header>
+
+      <dl className="fiscal-doc__grid">
+        <div><dt>Fecha</dt><dd>{isoDate(doc.fecha)}</dd></div>
+        <div><dt>Importe</dt><dd>{money(doc.importe_total)}</dd></div>
+        <div><dt>Receptor</dt><dd>{doc.receptor} · DNI {doc.doc_nro}</dd></div>
+        <div><dt>CAE</dt><dd>{doc.cae || "—"}</dd></div>
+        <div><dt>Vto. CAE</dt><dd>{isoDate(doc.cae_vencimiento)}</dd></div>
+        <div><dt>Documento</dt><dd>{doc.estado_documental_label}</dd></div>
+      </dl>
+
+      {doc.estado_fiscal === "RECHAZADO" && !nested ? (
+        <p className="fiscal-doc__message is-error">
+          Este intento no generó una factura válida. No vuelvas a cobrar.
+          {doc.correccion
+            ? ` Pago registrado. Si corresponde, corregí la ficha en Socios y volvé a abrir el historial. Receptor actual: ${doc.correccion.nombre} · DNI ${doc.correccion.dni} · ${doc.correccion.domicilio || "Sin domicilio"}.`
+            : " Revisá los datos del socio y la vigencia de todos los pagos antes de continuar."}
+        </p>
+      ) : null}
+      {doc.rechazos_previos?.length > 0 ? (
+        <details className="fiscal-doc__note">
+          <summary>Rechazos anteriores ({doc.rechazos_previos.length})</summary>
+          {doc.rechazos_previos.map((entry, i) => <p key={i}>{entry.creado_en} · {entry.motivo}</p>)}
+        </details>
+      ) : null}
+      {doc.motivo ? <p className="fiscal-doc__note">Motivo: {doc.motivo}</p> : null}
+      {doc.mensaje ? <p className={`fiscal-doc__message ${tone(doc)}`}>{doc.mensaje}</p> : null}
+
+      {Array.isArray(doc.lineas) && doc.lineas.length ? (
+        <ul className="fiscal-doc__lines" aria-label="Cuotas incluidas">
+          {doc.lineas.map((line) => (
+            <li key={`${line.id_pago_origen}-${line.id_periodo}-${line.anio}`}>
+              <span>{line.descripcion}</span>
+              <strong>{money(line.importe)}</strong>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      <DocumentActions
+        doc={doc}
+        writable={writable}
+        busy={busy}
+        onOpen={onOpen}
+        onDownload={onDownload}
+        onRetry={onRetry}
+      />
+
+      {Array.isArray(doc.notas_credito) && doc.notas_credito.length ? (
+        <div className="fiscal-doc__credit">
+          {doc.notas_credito.map((note) => (
+            <FiscalDocument
+              key={note.id_comprobante}
+              doc={note}
+              writable={writable}
+              busy={busy}
+              onOpen={onOpen}
+              onDownload={onDownload}
+              onRetry={onRetry}
+              nested
+            />
+          ))}
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
+export default function ModalFacturaPago({ open, target, writable = false, onClose, onChanged }) {
+  const retrying = useRef(false);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [documents, setDocuments] = useState([]);
+
+  const load = useCallback(async () => {
+    if (!target) return;
+    setLoading(true);
+    setError("");
+    try {
+      const params = target.id_pago
+        ? { id_pago: target.id_pago, id_socio: target.id_socio, anio: target.anio, id_periodo: target.id_periodo }
+        : { id_socio: target.id_socio, anio: target.anio, id_periodo: target.id_periodo };
+      const response = await cuotasApi.comprobantesFiscales(params);
+      setDocuments(Array.isArray(response.comprobantes) ? response.comprobantes : []);
+    } catch (requestError) {
+      setDocuments([]);
+      setError(requestError.message || "No se pudieron consultar los comprobantes fiscales.");
+    } finally {
+      setLoading(false);
+    }
+  }, [target]);
+
+  useEffect(() => {
+    if (!open) return;
+    setNotice("");
+    load();
+  }, [open, load]);
+
+  const fetchPdf = async (doc, download) => {
+    setBusy(true);
+    setError("");
+    try {
+      const blob = await cuotasApi.descargarComprobanteFiscal(doc.id_comprobante, download);
+      const url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+      if (download) {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = `${doc.clase === "NOTA_CREDITO" ? "NCC" : "FC"}-${doc.numero_formateado}.pdf`;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+      } else {
+        // Con "noopener" window.open devuelve siempre null; se corta el vínculo manualmente.
+        const opened = window.open(url, "_blank");
+        if (opened) opened.opener = null;
+        else setNotice("El navegador bloqueó la ventana. Usá Descargar.");
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (requestError) {
+      setError(requestError.message || "No se pudo obtener el PDF.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retry = async (doc) => {
+    if (retrying.current) return;
+    if (doc.correccion && !window.confirm(
+      `¿Solicitar Factura C por ${money(doc.importe_total)} para ${doc.correccion.nombre}, DNI ${doc.correccion.dni}? Se usará el pago registrado sin volver a cobrar.`,
+    )) return;
+    retrying.current = true;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await cuotasApi.reintentarComprobante(doc.id_comprobante, doc.correccion?.revision);
+      setNotice(response.mensaje || "Se volvió a procesar el comprobante.");
+      await load();
+      onChanged?.();
+    } catch (requestError) {
+      await load();
+      setError(requestError.message || "No se pudo reintentar el comprobante.");
+    } finally {
+      retrying.current = false;
+      setBusy(false);
+    }
+  };
+
+  return (
+    <CrudModal
+      open={open}
+      title="Comprobantes fiscales"
+      subtitle={target ? `${target.denominacion || `Socio ${target.id_socio}`} · ${target.periodo || ""}` : ""}
+      onClose={onClose}
+      hideSubmit
+      cancelLabel="Cerrar"
+      wide
+      closeOnBackdrop={false}
+      loading={loading}
+      loadingLabel="Consultando comprobantes…"
+      modalClassName="fiscal-docs-modal"
+    >
+      {error ? <div className="fiscal-docs__alert is-error" role="alert">{error}</div> : null}
+      {notice ? <div className="fiscal-docs__alert" role="status">{notice}</div> : null}
+      {!loading && !documents.length && !error ? (
+        <p className="fiscal-docs__empty">Este pago no tiene comprobantes fiscales. Los pagos registrados sin facturar no generan factura.</p>
+      ) : null}
+      <div className="fiscal-docs__list">
+        {documents.map((doc) => (
+          <FiscalDocument
+            key={doc.id_comprobante}
+            doc={doc}
+            writable={writable}
+            busy={busy}
+            onOpen={(item) => fetchPdf(item, false)}
+            onDownload={(item) => fetchPdf(item, true)}
+            onRetry={retry}
+          />
+        ))}
+      </div>
+    </CrudModal>
+  );
+}

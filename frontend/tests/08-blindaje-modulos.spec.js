@@ -16,6 +16,7 @@ const {
   currentYear,
   paymentPayload,
   quotaCatalogs,
+  keepPaymentWithoutInvoice,
 } = require('./helpers/cuotas.helper');
 const { addDaysIso, todayIso } = require('./helpers/data.helper');
 
@@ -111,7 +112,7 @@ test.describe('Blindaje adicional · Socios y familias', () => {
     const name = dialog.getByLabel('Nombre completo *', { exact: true });
     await expect(dialog.getByLabel('Apellido *', { exact: true })).toHaveCount(0);
     await expect(name).toHaveAttribute('maxlength', '100');
-    const dni = dialog.getByLabel('DNI');
+    const dni = dialog.getByRole('textbox', { name: 'DNI', exact: true });
     const number = dialog.getByRole('textbox', { name: 'Número', exact: true });
     const mobile = dialog.getByLabel('Teléfono móvil');
     const address = dialog.getByLabel('Domicilio', { exact: true });
@@ -729,6 +730,7 @@ test.describe('Blindaje adicional · Cuotas', () => {
     // la elección de aplicar la operación a la familia completa.
     await dialog.getByRole('tab', { name: /Meses a pagar/ }).click();
     await dialog.getByLabel('Medio de pago *').selectOption(String(catalogs.medium.id_medio_pago));
+    await keepPaymentWithoutInvoice(dialog);
     await dialog.getByRole('button', { name: /Registrar pago familiar/ }).click();
 
     const receipt = page.getByRole('dialog', { name: 'Registro de pagos' });

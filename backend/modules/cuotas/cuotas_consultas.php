@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/cuotas_soporte.php';
+require_once __DIR__ . '/../facturacion/fiscal_consultas.php';
 
 abstract class CuotasConsultas extends CuotasSoporte
 {
@@ -171,6 +172,8 @@ abstract class CuotasConsultas extends CuotasSoporte
         if ($totalPages > 0 && $page > $totalPages) $page = $totalPages;
         $offset = ($page - 1) * $perPage;
         $paged = array_slice($items, $offset, $perPage);
+        // Estado fiscal de la página visible (sin efecto si no hay tablas fiscales).
+        $paged = FiscalConsultas::anotarItems($db, $paged);
 
         $result = [
             'items' => $paged,

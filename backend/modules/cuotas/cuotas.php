@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/cuotas_registros.php';
+require_once __DIR__ . '/../facturacion/facturacion.php';
 
 final class Cuotas extends CuotasRegistros
 {
@@ -85,7 +86,29 @@ final class Cuotas extends CuotasRegistros
     public static function registrarPago(): never
     {
         $auth = require_admin();
-        $result = self::registrarPagosDatos($auth, request_body());
+        $body = request_body();
+        try {
+            $facturar = FiscalCobro::solicitado($body);
+        } catch (FiscalException $error) {
+            api_error($error->getMessage(), $error->errorCode(), $error->httpStatus());
+        }
+        if ($facturar) {
+            // Cobro con Factura C: mismo flujo económico + intención fiscal
+            // persistida en la misma transacción. Sin "facturar" nada cambia.
+            Facturacion::seguro(static function () use ($auth, $body): void {
+                $result = FiscalCobro::registrar(
+                    $auth,
+                    $body,
+                    static fn(array $hooks): array => self::registrarPagosDatos($auth, $body, $hooks)
+                );
+                $count = count($result['items']);
+                api_success(
+                    $result,
+                    ($count > 1 ? 'Pagos registrados. ' : 'Pago registrado. ') . $result['facturacion']['mensaje']
+                );
+            });
+        }
+        $result = self::registrarPagosDatos($auth, $body);
         api_success(
             $result,
             count($result['items']) > 1

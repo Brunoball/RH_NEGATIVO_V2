@@ -110,6 +110,25 @@ function e2e_assert_socio_ids(PDO $db, string $action, array $body): void
     }
 }
 
+/**
+ * Playwright sólo puede operar comprobantes del entorno simulado (MOCK).
+ * Un comprobante real (PRODUCCION/HOMOLOGACION) nunca es alcanzable.
+ */
+function e2e_assert_fiscal_mock(PDO $db, string $action, mixed $rawId): void
+{
+    if ($rawId === null || !preg_match('/^\d+$/', (string)$rawId) || (int)$rawId <= 0) return;
+    try {
+        $statement = $db->prepare('SELECT entorno FROM fe_comprobantes WHERE id_comprobante = ? LIMIT 1');
+        $statement->execute([(int)$rawId]);
+        $entorno = $statement->fetchColumn();
+    } catch (Throwable $error) {
+        error_log('[e2e_guard][fe_comprobantes] ' . $error->getMessage());
+        throw new RuntimeException('No se pudo verificar el alcance E2E del comprobante.', 0, $error);
+    }
+    if ($entorno === false) return;
+    if ((string)$entorno !== 'MOCK') e2e_scope_error($action, "El comprobante {$rawId} es un comprobante fiscal real.");
+}
+
 function e2e_table_exists(PDO $db, string $table): bool
 {
     $statement = $db->prepare(
@@ -321,6 +340,14 @@ function e2e_scope_guard(string $action, array $auth): void
         case 'cuotas_eliminar_pago':
         case 'cuotas_anular':
             e2e_assert_payment($db, $action, $body['id_pago'] ?? $body['id'] ?? null, 'pagos', 'id_pago');
+            return;
+
+        case 'facturacion_revertir_pago':
+            e2e_assert_payment($db, $action, $body['id_pago'] ?? null, 'pagos', 'id_pago');
+            return;
+
+        case 'facturacion_reintentar':
+            e2e_assert_fiscal_mock($db, $action, $body['id_comprobante'] ?? null);
             return;
 
         case 'contable_opcion_guardar':
