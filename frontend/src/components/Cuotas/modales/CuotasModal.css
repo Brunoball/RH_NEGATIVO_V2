@@ -304,7 +304,7 @@
   white-space: nowrap;
 }
 
-.cuotas-modal--payment input[type="checkbox"] {
+:is(.cuotas-modal--payment, .barcode-option) input[type="checkbox"] {
   appearance: none;
   width: 17px;
   min-width: 17px;
@@ -324,7 +324,7 @@
     box-shadow 150ms ease;
 }
 
-.cuotas-modal--payment input[type="checkbox"]::before {
+:is(.cuotas-modal--payment, .barcode-option) input[type="checkbox"]::before {
   width: 8px;
   height: 5px;
   content: "";
@@ -335,22 +335,22 @@
   transition: transform 120ms ease;
 }
 
-.cuotas-modal--payment input[type="checkbox"]:checked {
+:is(.cuotas-modal--payment, .barcode-option) input[type="checkbox"]:checked {
   border-color: var(--balto-action);
   background: var(--balto-action);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--balto-action) 12%, transparent);
 }
 
-.cuotas-modal--payment input[type="checkbox"]:checked::before {
+:is(.cuotas-modal--payment, .barcode-option) input[type="checkbox"]:checked::before {
   transform: translateY(-1px) rotate(-45deg) scale(1);
 }
 
-.cuotas-modal--payment input[type="checkbox"]:focus-visible {
+:is(.cuotas-modal--payment, .barcode-option) input[type="checkbox"]:focus-visible {
   outline: none;
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--balto-action) 18%, transparent);
 }
 
-.cuotas-modal--payment input[type="checkbox"]:disabled {
+:is(.cuotas-modal--payment, .barcode-option) input[type="checkbox"]:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }

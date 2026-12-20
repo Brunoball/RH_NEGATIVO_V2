@@ -3205,7 +3205,7 @@ export default function Cuotas() {
         onConfirm={deletePayment}
         showReason={deleteInvoiceAuthorized}
         reasonRequired={deleteInvoiceAuthorized}
-        reasonLabel="Motivo de la reversión (figurará en la Nota de Crédito) *"
+        reasonLabel="Motivo de la reversión *"
         reasonPlaceholder="Ej.: ERROR EN LA CARGA DEL PAGO"
         confirmDisabled={
           deleteIsInvoiced &&
@@ -3217,21 +3217,25 @@ export default function Cuotas() {
               reversalInfo?.loading ? (
                 <p>Consultando la factura asociada…</p>
               ) : reversalInfo?.invoice ? (
-                <div className="fiscal-result is-pending">
-                  <strong>
-                    Se emitirá una Nota de Crédito C por el total de la Factura C N°{" "}
-                    {reversalInfo.invoice.numero_formateado} ({money(reversalInfo.invoice.importe_total)}).
-                  </strong>
-                  <span>
-                    La reversión parcial no está disponible: se revertirán todas las cuotas de esa factura.
-                  </span>
-                  <ul className="fiscal-reversal-list">
-                    {(reversalInfo.invoice.lineas || []).map((line) => (
-                      <li key={`${line.id_pago_origen}`}>
-                        {line.descripcion} · {money(line.importe)}
-                      </li>
-                    ))}
-                  </ul>
+                <div className="cuotas-credit">
+                  <header>
+                    <div>
+                      <strong>Nota de Crédito C</strong>
+                      <span>Factura C N° {reversalInfo.invoice.numero_formateado}</span>
+                    </div>
+                    <b>{money(reversalInfo.invoice.importe_total)}</b>
+                  </header>
+                  <p>Se revertirán todas las cuotas de esta factura. La reversión parcial no está disponible.</p>
+                  {reversalInfo.invoice.lineas?.length > 0 && (
+                    <ul>
+                      {reversalInfo.invoice.lineas.map((line) => (
+                        <li key={line.id_pago_origen}>
+                          <span>{line.descripcion}</span>
+                          <b>{money(line.importe)}</b>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               ) : (
                 <p className="fiscal-docs__alert is-error">
@@ -3245,7 +3249,7 @@ export default function Cuotas() {
             )
           ) : null
         }
-        modalClassName={`cuotas-delete-modal ${
+        modalClassName={`cuotas-delete-modal ${deleteInvoiceAuthorized ? "cuotas-reversal" : ""} ${
           deletingAnnual
             ? "cuotas-delete-modal--annual"
             : "cuotas-delete-modal--standard"
@@ -3260,7 +3264,9 @@ export default function Cuotas() {
               : "Eliminar pago"
         }
         message={
-          deletingAnnual
+          deleteInvoiceAuthorized
+            ? `¿Deseás revertir el pago de ${deletePeriodLabel}?`
+            : deletingAnnual
             ? "¿Deseás eliminar este pago de Contado Anual?"
             : deleteRow?.estado === "CONDONADO"
               ? `¿Deseás eliminar la condonación de ${deletePeriodLabel}?`
@@ -3268,7 +3274,7 @@ export default function Cuotas() {
         }
         warning={
           deleteInvoiceAuthorized
-            ? "Este pago tiene una Factura C autorizada. No se elimina la factura: se emite una Nota de Crédito C y, sólo si ARCA la autoriza, se revierte el pago."
+            ? "La factura se conserva. El pago solo se revierte si ARCA autoriza la Nota de Crédito C por el total de la factura."
             : deletingAnnual
             ? "Este pago corresponde a Contado Anual. Si eliminás este pago, también eliminás el Contado Anual y los seis períodos volverán a figurar como deuda."
             : ""

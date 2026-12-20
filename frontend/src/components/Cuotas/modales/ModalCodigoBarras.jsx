@@ -13,7 +13,7 @@ import CrudModal from "../../Global/Modales/CrudModal";
 import ModalEliminarGlobal from "../../Global/Modales/ModalEliminarGlobal";
 import { cuotasApi } from "../api/cuotasApi";
 import { createIdempotencyTracker } from "../../_shared/utils/idempotencia";
-import "./ModalFacturaPago.css";
+import { FloatingField } from "../../Global/Formularios/TabbedForm";
 import "./ModalCodigoBarras.css";
 
 const SCAN_DEBOUNCE_MS = 280;
@@ -375,29 +375,30 @@ export default function ModalCodigoBarras({
           <div className="barcode-reader__icon" aria-hidden="true">
             <FontAwesomeIcon icon={faBarcode} />
           </div>
-          <label>
-            <span>Código</span>
-            <input
-              ref={inputRef}
-              type="text"
-              inputMode="numeric"
-              autoComplete="off"
-              maxLength={24}
-              value={code}
-              onChange={(event) =>
-                setCode(event.target.value.replace(/[^0-9-]/g, ""))
-              }
-              onKeyDown={(event) => {
-                if (event.key === "Enter") preventScannerFormSubmit(event);
-              }}
-              placeholder="Ej.: 126-1393"
-              aria-label="Código de barras"
-              disabled={saving}
-            />
+          <div>
+            <FloatingField label="Código de barras" placeholderOnFloat>
+              <input
+                ref={inputRef}
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={24}
+                value={code}
+                onChange={(event) =>
+                  setCode(event.target.value.replace(/[^0-9-]/g, ""))
+                }
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") preventScannerFormSubmit(event);
+                }}
+                placeholder="Ej.: 126-1393"
+                aria-label="Código de barras"
+                disabled={saving}
+              />
+            </FloatingField>
             <small>
               1 dígito de período + 2 de año + ID. El guion es opcional.
             </small>
-          </label>
+          </div>
         </section>
 
         {loading ? (
@@ -458,27 +459,38 @@ export default function ModalCodigoBarras({
 
             {canRegister ? (
               <div className="barcode-payment-fields">
-                <label>
-                  <span>Monto</span>
-                  <select
-                    value={amountOptionId}
-                    onChange={(event) => updateAmountOption(event.target.value)}
-                    disabled={customAmount || saving}
-                  >
-                    {amountOptions.length ? (
-                      amountOptions.map((option) => (
-                        <option value={option.id} key={option.id}>
-                          {money(option.monto)} · {option.actual ? "actual" : "histórico"}
-                        </option>
-                      ))
-                    ) : (
-                      <option value="actual">{money(amount)} · actual</option>
-                    )}
-                  </select>
-                </label>
+                {customAmount ? (
+                  <FloatingField label="Monto personalizado" placeholderOnFloat>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={amount}
+                      onChange={(event) => setAmount(decimalInput(event.target.value))}
+                      placeholder="0,00"
+                      disabled={saving}
+                    />
+                  </FloatingField>
+                ) : (
+                  <FloatingField label="Monto">
+                    <select
+                      value={amountOptionId}
+                      onChange={(event) => updateAmountOption(event.target.value)}
+                      disabled={saving}
+                    >
+                      {amountOptions.length ? (
+                        amountOptions.map((option) => (
+                          <option value={option.id} key={option.id}>
+                            {money(option.monto)} · {option.actual ? "actual" : "histórico"}
+                          </option>
+                        ))
+                      ) : (
+                        <option value="actual">{money(amount)} · actual</option>
+                      )}
+                    </select>
+                  </FloatingField>
+                )}
 
-                <label>
-                  <span>Medio de pago</span>
+                <FloatingField label="Medio de pago">
                   <select
                     value={mediumId}
                     onChange={(event) => setMediumId(event.target.value)}
@@ -494,12 +506,13 @@ export default function ModalCodigoBarras({
                       </option>
                     ))}
                   </select>
-                </label>
+                </FloatingField>
 
-                <label className="barcode-custom-amount">
+                <label className={`barcode-option ${saving ? "is-disabled" : ""}`}>
                   <input
                     type="checkbox"
                     checked={customAmount}
+                    disabled={saving}
                     onChange={(event) => {
                       const checked = event.target.checked;
                       setCustomAmount(checked);
@@ -510,7 +523,7 @@ export default function ModalCodigoBarras({
                 </label>
 
                 <label
-                  className={`cuotas-invoice-option ${facturacion?.disponible ? "" : "is-disabled"}`}
+                  className={`barcode-option ${facturacion?.disponible && !saving ? "" : "is-disabled"}`}
                   title={facturacion?.disponible ? "Emitir Factura C al registrar el pago" : facturacion?.motivo || "Facturación no disponible"}
                 >
                   <input
@@ -523,20 +536,6 @@ export default function ModalCodigoBarras({
                   <span>Facturar pago</span>
                   {facturacion?.simulado ? <small>(simulado)</small> : null}
                 </label>
-
-                {customAmount ? (
-                  <label>
-                    <span>Monto personalizado</span>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={amount}
-                      onChange={(event) => setAmount(decimalInput(event.target.value))}
-                      placeholder="0,00"
-                      disabled={saving}
-                    />
-                  </label>
-                ) : null}
 
                 <div className="barcode-payment-total">
                   <span>Total a registrar</span>

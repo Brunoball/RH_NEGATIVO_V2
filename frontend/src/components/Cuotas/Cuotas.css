@@ -2,7 +2,7 @@
   display: flex;
   flex: 1 1 auto;
   flex-direction: row;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: flex-start;
   column-gap: 14px;
@@ -24,7 +24,7 @@
 .cuotas-head-filters {
   display: flex;
   flex: 1 1 auto;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: flex-end;
   gap: 10px;
@@ -140,18 +140,18 @@
   justify-self: auto;
 }
 
-.cuotas-head-filters .cuotas-year-filter {
-  flex: 0 0 80px;
-  width: 80px;
-  min-width: 80px;
-  max-width: 80px;
+.cuotas-head-filters .module-filter--select {
+  flex: 0 0 auto;
+  width: max-content;
+  min-width: 0;
+  max-width: 100%;
+  justify-self: end;
 }
 
-.cuotas-head-filters .cuotas-month-filter {
-  flex: 0 0 140px;
-  width: 140px;
-  min-width: 140px;
-  max-width: 140px;
+.cuotas-head-filters .module-filter--select select.module-filterControl {
+  width: auto;
+  max-width: 100%;
+  padding-right: 0;
 }
 
 .cuotas-head-filters .cuotas-partner-state-filter {
@@ -1129,20 +1129,6 @@
     justify-self: start;
   }
 
-  .cuotas-head-filters .cuotas-year-filter {
-    width: 80px;
-    min-width: 80px;
-    max-width: 80px;
-    justify-self: end;
-  }
-
-  .cuotas-head-filters .cuotas-month-filter {
-    width: 140px;
-    min-width: 140px;
-    max-width: 140px;
-    justify-self: end;
-  }
-
   .cuotas-head-filters .cuotas-partner-state-filter {
     width: 90px;
     min-width: 90px;
@@ -2080,4 +2066,156 @@ html[data-theme="oscuro"] .cuotas-family-expand-btn:hover {
 .cuotas-pagination__summaryCompact {
   margin-top: 0;
   transform: none;
+}
+
+/* Reversión de una factura autorizada */
+.gdel-modal.cuotas-reversal {
+  width: min(570px, 100%);
+  padding: 16px 20px;
+  --credit-bg: #fffbeb;
+  --credit-text: #854d0e;
+  --credit-border: #f4d899;
+  --reason-bg: #fff;
+}
+
+.cuotas-reversal .gdel-icon {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 8px;
+  font-size: 19px;
+}
+
+.cuotas-reversal .gdel-body {
+  margin: 5px 0 10px;
+}
+
+.cuotas-reversal .gdel-card {
+  gap: 5px;
+  margin-top: 10px;
+  padding: 10px 13px;
+}
+
+.cuotas-credit {
+  padding: 11px 13px;
+  border: 1px solid var(--credit-border);
+  border-radius: 12px;
+  background: var(--credit-bg);
+  color: var(--credit-text);
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.cuotas-credit header,
+.cuotas-credit li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.cuotas-credit strong {
+  display: block;
+  font-size: 14px;
+}
+
+.cuotas-credit b {
+  font-weight: 550;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.cuotas-credit header b {
+  font-size: 15px;
+}
+
+.cuotas-credit p {
+  margin: 5px 0 0;
+}
+
+.cuotas-credit ul {
+  max-height: 132px;
+  overflow-y: auto;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cuotas-credit li {
+  padding: 7px 0;
+  border-top: 1px solid var(--credit-border);
+}
+
+.cuotas-credit li:last-child {
+  padding-bottom: 0;
+}
+
+.cuotas-reversal .gdel-reason {
+  position: relative;
+  margin-top: 17px;
+  gap: 5px;
+  text-align: left;
+}
+
+.cuotas-reversal .gdel-reason__label {
+  position: absolute;
+  top: 14px;
+  left: 9px;
+  padding: 0 4px;
+  background: var(--reason-bg);
+  color: var(--balto-text);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+  pointer-events: none;
+  transition: top 160ms ease, font-size 160ms ease, color 160ms ease;
+}
+
+.cuotas-reversal .gdel-reason:is(:focus-within, :has(textarea:not(:placeholder-shown))) .gdel-reason__label {
+  top: -7px;
+  color: var(--balto-action);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.cuotas-reversal .gdel-reason textarea {
+  box-sizing: border-box;
+  min-height: 68px;
+  background: var(--reason-bg);
+  color: var(--balto-ink);
+}
+
+.cuotas-reversal .gdel-reason textarea:not(:focus)::placeholder {
+  opacity: 0;
+}
+
+.cuotas-reversal .gdel-reason::after {
+  content: "El motivo figurará en la Nota de Crédito.";
+  color: var(--balto-text);
+  font-size: 11px;
+}
+
+html[data-theme="oscuro"] .gdel-modal.cuotas-reversal {
+  --credit-bg: #332a1c;
+  --credit-text: #fde4ad;
+  --credit-border: #775829;
+  --reason-bg: var(--balto-bg);
+}
+
+@media (max-width: 460px) {
+  .gdel-modal.cuotas-reversal {
+    padding: 14px;
+  }
+
+  .cuotas-credit header,
+  .cuotas-credit li {
+    flex-wrap: wrap;
+    gap: 3px;
+  }
+
+  .cuotas-credit b {
+    margin-left: auto;
+  }
 }

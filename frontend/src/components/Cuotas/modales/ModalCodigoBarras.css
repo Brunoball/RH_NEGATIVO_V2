@@ -30,27 +30,24 @@
   font-size: 22px;
 }
 
-.barcode-reader label,
-.barcode-payment-fields label {
+.barcode-reader > div:last-child {
   min-width: 0;
   display: grid;
   gap: 6px;
 }
 
-.barcode-reader label > span,
-.barcode-payment-fields label > span {
-  color: var(--balto-text);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.045em;
-  text-transform: uppercase;
+.barcode-payment-modal .entity-floating-field {
+  min-width: 0;
 }
 
 .barcode-reader input,
 .barcode-payment-fields input[type="text"],
 .barcode-payment-fields select {
   width: 100%;
-  min-height: 42px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 44px;
+  min-height: 44px;
   padding: 0 12px;
   border: 1px solid var(--mov-border);
   border-radius: 9px;
@@ -216,19 +213,37 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  padding-top: 2px;
+  padding-top: 5px;
 }
 
-.barcode-custom-amount {
-  grid-column: 1 / -1;
-  display: flex !important;
+.barcode-option {
+  display: inline-flex;
+  justify-self: start;
   align-items: center;
-  grid-template-columns: none !important;
+  gap: 8px;
+  min-height: 30px;
+  color: var(--balto-ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
 }
 
-.barcode-custom-amount input {
-  width: 16px;
-  height: 16px;
+.barcode-option:hover:not(.is-disabled) {
+  color: var(--balto-action);
+}
+
+html[data-theme="oscuro"] .barcode-option input[type="checkbox"]:not(:checked) {
+  background: var(--balto-bg);
+  border-color: var(--balto-text);
+}
+
+.barcode-option.is-disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.barcode-option small {
+  color: var(--balto-text);
 }
 
 .barcode-payment-total {
@@ -250,6 +265,7 @@
 
 .barcode-payment-total strong {
   font-size: 16px;
+  font-weight: 600;
 }
 
 .barcode-payment-actions {
@@ -275,7 +291,8 @@ html[data-theme="oscuro"] .barcode-reader,
 html[data-theme="oscuro"] .barcode-member-card,
 html[data-theme="oscuro"] .barcode-reader input,
 html[data-theme="oscuro"] .barcode-payment-fields input[type="text"],
-html[data-theme="oscuro"] .barcode-payment-fields select {
+html[data-theme="oscuro"] .barcode-payment-fields select,
+html[data-theme="oscuro"] .barcode-payment-modal .entity-floating-field:is(.is-active, :focus-within) > span {
   background: color-mix(in srgb, var(--balto-bg) 86%, #fff 14%);
 }
 
