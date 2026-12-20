@@ -34,7 +34,7 @@ import { cuotasApi } from "./api/cuotasApi";
 import { useCuotas } from "./hooks/useCuotas";
 import ModalPagoCuota from "./modales/ModalPagoCuota";
 import ModalCodigoBarras from "./modales/ModalCodigoBarras";
-import ModalFacturaPago from "./modales/ModalFacturaPago";
+import ModalFacturaPago, { verPdfFiscal } from "./modales/ModalFacturaPago";
 import { createIdempotencyTracker, newIdempotencyKey } from "../_shared/utils/idempotencia";
 import "./Cuotas.css";
 
@@ -3107,6 +3107,7 @@ export default function Cuotas() {
         open={Boolean(receipt)}
         comprobante={receipt}
         facturacion={receiptFiscal}
+        onFiscalPdf={verPdfFiscal}
         onClose={() => {
           setReceipt(null);
           setReceiptFiscal(null);

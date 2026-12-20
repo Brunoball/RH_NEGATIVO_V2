@@ -28,6 +28,26 @@ const tone = (doc) => {
   return "is-pending";
 };
 
+export async function verPdfFiscal(doc, download = false) {
+  const blob = await cuotasApi.descargarComprobanteFiscal(doc.id_comprobante, download);
+  const url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+  window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+  if (download) {
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${doc.clase === "NOTA_CREDITO" ? "NCC" : "FC"}-${doc.numero_formateado}.pdf`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  } else {
+    // Con "noopener" window.open devuelve siempre null; se corta el vínculo manualmente.
+    const opened = window.open(url, "_blank");
+    if (opened) opened.opener = null;
+    else return "El navegador bloqueó la ventana. Usá Descargar.";
+  }
+  return "";
+}
+
 function DocumentActions({ doc, writable, busy, onOpen, onDownload, onRetry }) {
   return (
     <div className="fiscal-doc__actions">
@@ -75,32 +95,54 @@ function DocumentActions({ doc, writable, busy, onOpen, onDownload, onRetry }) {
   );
 }
 
+function CuotaDescripcion({ descripcion }) {
+  const match = /^cuota social\s+per[ií]odo\s+(\d+(?:\s+y\s+\d+)?)\s*\(([^)]+)\)\s*(\d{4})$/i.exec(
+    String(descripcion || "").trim()
+  );
+  if (!match) return <span>{descripcion}</span>;
+
+  const [, periodo, meses, anio] = match;
+  const rango = meses.trim().toLowerCase().replace(/\s*[-–]\s*/g, " – ");
+  return (
+    <span className="fiscal-doc__concept" title={descripcion}>
+      <span className="fiscal-doc__period">Período {periodo.toLowerCase()}</span>
+      <span>{rango.charAt(0).toUpperCase() + rango.slice(1)} {anio}</span>
+    </span>
+  );
+}
+
 function FiscalDocument({ doc, writable, busy, onOpen, onDownload, onRetry, nested = false }) {
   return (
     <article className={`fiscal-doc ${tone(doc)} ${nested ? "fiscal-doc--nested" : ""}`}>
-      <header className="fiscal-doc__header">
-        <div>
-          <span className="fiscal-doc__type">
-            <FontAwesomeIcon icon={faFileInvoice} /> {doc.tipo}
-            {doc.simulado ? <em className="fiscal-doc__mock">SIMULADO</em> : null}
+      <div className="fiscal-doc__row">
+        <header className="fiscal-doc__header">
+          <div>
+            <span className="fiscal-doc__type">
+              <FontAwesomeIcon icon={faFileInvoice} /> {doc.tipo}
+              {doc.simulado ? <em className="fiscal-doc__mock">SIMULADO</em> : null}
+            </span>
+            <strong>
+              {doc.numero_formateado ? `N° ${doc.numero_formateado}` : "Sin número asignado"}
+            </strong>
+          </div>
+          <span className={`fiscal-doc__status ${tone(doc)}`}>
+            {doc.anulada ? "Anulada por Nota de Crédito" : doc.estado_fiscal_label}
           </span>
-          <strong>
-            {doc.numero_formateado ? `N° ${doc.numero_formateado}` : "Sin número asignado"}
-          </strong>
-        </div>
-        <span className={`fiscal-doc__status ${tone(doc)}`}>
-          {doc.anulada ? "Anulada por Nota de Crédito" : doc.estado_fiscal_label}
-        </span>
-      </header>
+        </header>
 
-      <dl className="fiscal-doc__grid">
-        <div><dt>Fecha</dt><dd>{isoDate(doc.fecha)}</dd></div>
-        <div><dt>Importe</dt><dd>{money(doc.importe_total)}</dd></div>
-        <div><dt>Receptor</dt><dd>{doc.receptor} · DNI {doc.doc_nro}</dd></div>
-        <div><dt>CAE</dt><dd>{doc.cae || "—"}</dd></div>
-        <div><dt>Vto. CAE</dt><dd>{isoDate(doc.cae_vencimiento)}</dd></div>
-        <div><dt>Documento</dt><dd>{doc.estado_documental_label}</dd></div>
-      </dl>
+        <div className="fiscal-doc__summary">
+          <span>{isoDate(doc.fecha)}</span>
+          <span className="fiscal-doc__amount">{money(doc.importe_total)}</span>
+          <DocumentActions
+            doc={doc}
+            writable={writable}
+            busy={busy}
+            onOpen={onOpen}
+            onDownload={onDownload}
+            onRetry={onRetry}
+          />
+        </div>
+      </div>
 
       {doc.estado_fiscal === "RECHAZADO" && !nested ? (
         <p className="fiscal-doc__message is-error">
@@ -117,28 +159,30 @@ function FiscalDocument({ doc, writable, busy, onOpen, onDownload, onRetry, nest
         </details>
       ) : null}
       {doc.motivo ? <p className="fiscal-doc__note">Motivo: {doc.motivo}</p> : null}
-      {doc.mensaje ? <p className={`fiscal-doc__message ${tone(doc)}`}>{doc.mensaje}</p> : null}
+      {doc.mensaje && (doc.estado_fiscal !== "AUTORIZADO" || doc.requiere_atencion) ? <p className={`fiscal-doc__message ${tone(doc)}`}>{doc.mensaje}</p> : null}
 
-      {Array.isArray(doc.lineas) && doc.lineas.length ? (
-        <ul className="fiscal-doc__lines" aria-label="Cuotas incluidas">
-          {doc.lineas.map((line) => (
-            <li key={`${line.id_pago_origen}-${line.id_periodo}-${line.anio}`}>
-              <span>{line.descripcion}</span>
-              <strong>{money(line.importe)}</strong>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-
-      <DocumentActions
-        doc={doc}
-        writable={writable}
-        busy={busy}
-        onOpen={onOpen}
-        onDownload={onDownload}
-        onRetry={onRetry}
-      />
-
+      <details className="fiscal-doc__detail">
+        <summary>Detalle fiscal y cuotas</summary>
+        <dl className="fiscal-doc__grid">
+          <div><dt>Receptor</dt><dd>{doc.receptor || "—"}{doc.doc_nro ? ` · DNI ${doc.doc_nro}` : ""}</dd></div>
+          <div><dt>CAE</dt><dd>{doc.cae || "—"}</dd></div>
+          <div><dt>Vto. CAE</dt><dd>{isoDate(doc.cae_vencimiento)}</dd></div>
+          <div><dt>Documento</dt><dd>{doc.estado_documental_label || "—"}</dd></div>
+        </dl>
+        {doc.mensaje && doc.estado_fiscal === "AUTORIZADO" && !doc.requiere_atencion ? (
+          <p className="fiscal-doc__message">{doc.mensaje}</p>
+        ) : null}
+        {Array.isArray(doc.lineas) && doc.lineas.length ? (
+          <ul className="fiscal-doc__lines" aria-label="Cuotas incluidas">
+            {doc.lineas.map((line) => (
+              <li key={`${line.id_pago_origen}-${line.id_periodo}-${line.anio}`}>
+                <CuotaDescripcion descripcion={line.descripcion} />
+                <strong>{money(line.importe)}</strong>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </details>
       {Array.isArray(doc.notas_credito) && doc.notas_credito.length ? (
         <div className="fiscal-doc__credit">
           {doc.notas_credito.map((note) => (
@@ -195,22 +239,7 @@ export default function ModalFacturaPago({ open, target, writable = false, onClo
     setBusy(true);
     setError("");
     try {
-      const blob = await cuotasApi.descargarComprobanteFiscal(doc.id_comprobante, download);
-      const url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
-      if (download) {
-        const anchor = document.createElement("a");
-        anchor.href = url;
-        anchor.download = `${doc.clase === "NOTA_CREDITO" ? "NCC" : "FC"}-${doc.numero_formateado}.pdf`;
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-      } else {
-        // Con "noopener" window.open devuelve siempre null; se corta el vínculo manualmente.
-        const opened = window.open(url, "_blank");
-        if (opened) opened.opener = null;
-        else setNotice("El navegador bloqueó la ventana. Usá Descargar.");
-      }
-      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+      setNotice(await verPdfFiscal(doc, download));
     } catch (requestError) {
       setError(requestError.message || "No se pudo obtener el PDF.");
     } finally {

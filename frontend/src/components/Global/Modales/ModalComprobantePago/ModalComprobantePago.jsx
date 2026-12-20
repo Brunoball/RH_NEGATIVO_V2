@@ -1,6 +1,6 @@
 import React from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faFilePdf, faPrint } from "@fortawesome/free-solid-svg-icons";
+import { faFilePdf, faPrint, faEye, faDownload } from "@fortawesome/free-solid-svg-icons";
 import CrudModal from "../CrudModal";
 import { normalizePaymentReceipt } from "../../../_shared/utils/comprobantePago";
 import "./ModalComprobantePago.css";
@@ -87,6 +87,44 @@ const paymentSummary = (comprobante, receipt) => {
   };
 };
 
+function FiscalResultRow({ doc, onFiscalPdf }) {
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const showPdf = async (download) => {
+    setBusy(true);
+    setError("");
+    try {
+      setError(await onFiscalPdf(doc, download));
+    } catch (err) {
+      setError(err.message || "No se pudo obtener el PDF.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <li>
+      <div>
+        <strong>{doc.tipo}{doc.numero_formateado ? ` N° ${doc.numero_formateado}` : ""}</strong>
+        {doc.simulado ? " · SIMULADO" : null}
+        <div>{doc.receptor} · {doc.estado_fiscal_label}{doc.cae ? ` · CAE ${doc.cae}` : ""}</div>
+      </div>
+      {doc.documento_disponible && onFiscalPdf ? (
+        <div className="fiscal-doc__actions">
+          <button type="button" className="mov-btn" disabled={busy} onClick={() => showPdf(false)}>
+            <FontAwesomeIcon icon={faEye} /> Ver PDF
+          </button>
+          <button type="button" className="mov-btn" disabled={busy} onClick={() => showPdf(true)}
+            aria-label={`Descargar PDF de ${doc.tipo} ${doc.numero_formateado}`} title="Descargar PDF">
+            <FontAwesomeIcon icon={faDownload} />
+          </button>
+        </div>
+      ) : <span>{doc.estado_documental_label || "PDF no disponible"}</span>}
+      {error && <span role="alert">{error}</span>}
+    </li>
+  );
+}
+
 export default function ModalComprobantePago({
   open,
   comprobante,
@@ -95,6 +133,7 @@ export default function ModalComprobantePago({
   onPrint,
   onExportPdf,
   facturacion = null,
+  onFiscalPdf,
 }) {
   if (!open || !comprobante) return null;
 
@@ -166,18 +205,11 @@ export default function ModalComprobantePago({
           <strong>{facturacion.mensaje}</strong>
           <ul>
             {(facturacion.comprobantes || []).map((doc) => (
-              <li key={doc.id_comprobante}>
-                {doc.tipo}
-                {doc.numero_formateado ? ` N° ${doc.numero_formateado}` : ""} · {doc.receptor} ·{" "}
-                {doc.estado_fiscal_label}
-                {doc.cae ? ` · CAE ${doc.cae}` : ""}
-                {doc.simulado ? " · SIMULADO" : ""}
-              </li>
+              <FiscalResultRow key={doc.id_comprobante} doc={doc} onFiscalPdf={onFiscalPdf} />
             ))}
           </ul>
           <small>
-            El comprobante de abajo es el cupón interno de RH Negativo (no fiscal). La factura
-            se consulta con el ícono de ojo en la pestaña Pagados.
+            Imprimir y PDF generan el cupón interno de RH Negativo. Para consultar la facturación más tarde, usá el ícono del ojo en Cuotas.
           </small>
         </section>
       ) : null}
