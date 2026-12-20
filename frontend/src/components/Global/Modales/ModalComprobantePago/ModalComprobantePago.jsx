@@ -1,6 +1,7 @@
 import React from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faFilePdf, faPrint, faEye, faDownload } from "@fortawesome/free-solid-svg-icons";
+import { faFilePdf, faPrint, faDownload } from "@fortawesome/free-solid-svg-icons";
+import BotonVistaPdf from "../BotonVistaPdf";
 import CrudModal from "../CrudModal";
 import { normalizePaymentReceipt } from "../../../_shared/utils/comprobantePago";
 import "./ModalComprobantePago.css";
@@ -90,11 +91,11 @@ const paymentSummary = (comprobante, receipt) => {
 function FiscalResultRow({ doc, onFiscalPdf }) {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
-  const showPdf = async (download) => {
+  const downloadPdf = async () => {
     setBusy(true);
     setError("");
     try {
-      setError(await onFiscalPdf(doc, download));
+      await onFiscalPdf(doc, true);
     } catch (err) {
       setError(err.message || "No se pudo obtener el PDF.");
     } finally {
@@ -111,10 +112,8 @@ function FiscalResultRow({ doc, onFiscalPdf }) {
       </div>
       {doc.documento_disponible && onFiscalPdf ? (
         <div className="fiscal-doc__actions">
-          <button type="button" className="mov-btn" disabled={busy} onClick={() => showPdf(false)}>
-            <FontAwesomeIcon icon={faEye} /> Ver PDF
-          </button>
-          <button type="button" className="mov-btn" disabled={busy} onClick={() => showPdf(true)}
+          <BotonVistaPdf doc={doc} loadPdf={onFiscalPdf} disabled={busy} />
+          <button type="button" className="mov-btn" disabled={busy} onClick={downloadPdf}
             aria-label={`Descargar PDF de ${doc.tipo} ${doc.numero_formateado}`} title="Descargar PDF">
             <FontAwesomeIcon icon={faDownload} />
           </button>

@@ -3,9 +3,9 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowsRotate,
   faDownload,
-  faEye,
   faFileInvoice,
 } from "@fortawesome/free-solid-svg-icons";
+import BotonVistaPdf from "../../Global/Modales/BotonVistaPdf";
 import CrudModal from "../../Global/Modales/CrudModal";
 import { cuotasApi } from "../api/cuotasApi";
 import "./ModalFacturaPago.css";
@@ -30,38 +30,31 @@ const tone = (doc) => {
 
 export async function verPdfFiscal(doc, download = false) {
   const blob = await cuotasApi.descargarComprobanteFiscal(doc.id_comprobante, download);
-  const url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+  const pdf = new Blob([blob], { type: "application/pdf" });
+  if (!download) return pdf;
+
+  const url = URL.createObjectURL(pdf);
   window.setTimeout(() => URL.revokeObjectURL(url), 60000);
-  if (download) {
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${doc.clase === "NOTA_CREDITO" ? "NCC" : "FC"}-${doc.numero_formateado}.pdf`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-  } else {
-    // Con "noopener" window.open devuelve siempre null; se corta el vínculo manualmente.
-    const opened = window.open(url, "_blank");
-    if (opened) opened.opener = null;
-    else return "El navegador bloqueó la ventana. Usá Descargar.";
-  }
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `${doc.clase === "NOTA_CREDITO" ? "NCC" : "FC"}-${doc.numero_formateado}.pdf`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
   return "";
 }
 
-function DocumentActions({ doc, writable, busy, onOpen, onDownload, onRetry }) {
+function DocumentActions({ doc, writable, busy, onDownload, onRetry }) {
   return (
     <div className="fiscal-doc__actions">
       {doc.documento_disponible ? (
         <>
-          <button
-            type="button"
-            className="mov-btn mov-btn--ghost"
-            onClick={() => onOpen(doc)}
+          <BotonVistaPdf
+            doc={doc}
+            loadPdf={verPdfFiscal}
             disabled={busy}
-            aria-label={`Ver PDF de ${doc.tipo} ${doc.numero_formateado}`}
-          >
-            <FontAwesomeIcon icon={faEye} /> Ver PDF
-          </button>
+            className="mov-btn mov-btn--ghost"
+          />
           <button
             type="button"
             className="mov-btn mov-btn--ghost"
@@ -111,7 +104,7 @@ function CuotaDescripcion({ descripcion }) {
   );
 }
 
-function FiscalDocument({ doc, writable, busy, onOpen, onDownload, onRetry, nested = false }) {
+function FiscalDocument({ doc, writable, busy, onDownload, onRetry, nested = false }) {
   return (
     <article className={`fiscal-doc ${tone(doc)} ${nested ? "fiscal-doc--nested" : ""}`}>
       <div className="fiscal-doc__row">
@@ -137,7 +130,6 @@ function FiscalDocument({ doc, writable, busy, onOpen, onDownload, onRetry, nest
             doc={doc}
             writable={writable}
             busy={busy}
-            onOpen={onOpen}
             onDownload={onDownload}
             onRetry={onRetry}
           />
@@ -191,7 +183,6 @@ function FiscalDocument({ doc, writable, busy, onOpen, onDownload, onRetry, nest
               doc={note}
               writable={writable}
               busy={busy}
-              onOpen={onOpen}
               onDownload={onDownload}
               onRetry={onRetry}
               nested
@@ -235,11 +226,11 @@ export default function ModalFacturaPago({ open, target, writable = false, onClo
     load();
   }, [open, load]);
 
-  const fetchPdf = async (doc, download) => {
+  const downloadPdf = async (doc) => {
     setBusy(true);
     setError("");
     try {
-      setNotice(await verPdfFiscal(doc, download));
+      await verPdfFiscal(doc, true);
     } catch (requestError) {
       setError(requestError.message || "No se pudo obtener el PDF.");
     } finally {
@@ -296,8 +287,7 @@ export default function ModalFacturaPago({ open, target, writable = false, onClo
             doc={doc}
             writable={writable}
             busy={busy}
-            onOpen={(item) => fetchPdf(item, false)}
-            onDownload={(item) => fetchPdf(item, true)}
+            onDownload={downloadPdf}
             onRetry={retry}
           />
         ))}
