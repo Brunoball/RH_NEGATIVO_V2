@@ -77,6 +77,53 @@ final class FiscalConsultas
         return $summary;
     }
 
+    /**
+     * Un archivo es sólo una etiqueta de presentación. El último evento decide,
+     * pero nunca se archiva una factura vigente, incierta, incompleta o con cobro activo.
+     * No altera el snapshot, el CAE, las líneas ni la recuperación fiscal.
+     */
+    private static function archivosVisuales(PDO $db, array $invoiceIds): array
+    {
+        $invoiceIds = array_values(array_unique(array_filter(array_map('intval', $invoiceIds))));
+        if ($invoiceIds === []) return [];
+        $placeholders = implode(',', array_fill(0, count($invoiceIds), '?'));
+        try {
+            $statement = $db->prepare(
+            "SELECT f.id_comprobante
+             FROM fe_comprobantes f
+             JOIN fe_comprobantes n ON n.nc_activa_para = f.id_comprobante
+             WHERE f.id_comprobante IN ({$placeholders})
+               AND f.clase = 'FACTURA' AND f.entorno = 'PRODUCCION'
+               AND f.estado_fiscal = 'AUTORIZADO' AND f.estado_documental = 'DISPONIBLE'
+               AND n.clase = 'NOTA_CREDITO' AND n.entorno = f.entorno
+               AND n.estado_fiscal = 'AUTORIZADO' AND n.estado_documental = 'DISPONIBLE'
+               AND n.estado_reversion = 'COMPLETADA'
+               AND n.importe_total = f.importe_total
+               AND n.id_socio_receptor = f.id_socio_receptor
+               AND n.cuit_emisor = f.cuit_emisor AND n.punto_venta = f.punto_venta
+               AND NOT EXISTS (
+                   SELECT 1 FROM fe_comprobante_lineas l
+                   WHERE l.id_comprobante IN (f.id_comprobante, n.id_comprobante)
+                     AND (l.id_pago IS NOT NULL OR EXISTS (
+                         SELECT 1 FROM pagos p WHERE p.id_pago = l.id_pago_origen
+                     ))
+               )
+               AND (
+                   SELECT e.evento FROM fe_eventos e
+                   WHERE e.id_comprobante = f.id_comprobante
+                     AND e.evento IN ('ARCHIVO_VISUAL_PRUEBA', 'ARCHIVO_VISUAL_RESTAURADO')
+                   ORDER BY e.id_evento DESC LIMIT 1
+               ) = 'ARCHIVO_VISUAL_PRUEBA'"
+            );
+            $statement->execute($invoiceIds);
+            return array_fill_keys(array_map('intval', $statement->fetchAll(PDO::FETCH_COLUMN)), true);
+        } catch (Throwable $error) {
+            // Si la etiqueta no se puede consultar, mostramos el historial completo.
+            error_log('[facturacion] No se pudo consultar el archivo visual: ' . $error->getMessage());
+            return [];
+        }
+    }
+
     private static function mensaje(array $row, array $rechazo): string
     {
         $isCredit = $row['clase'] === 'NOTA_CREDITO';
@@ -180,6 +227,7 @@ final class FiscalConsultas
         );
         $statement->execute(array_merge($ids, $ids));
         $facturas = $statement->fetchAll(PDO::FETCH_ASSOC);
+        $archivos = self::archivosVisuales($db, array_column($facturas, 'id_comprobante'));
 
         $result = [];
         foreach ($facturas as $factura) {
@@ -196,6 +244,7 @@ final class FiscalConsultas
                 }
             }
             $summary = self::resumen($factura, $active);
+            $summary['archivado_visual'] = isset($archivos[(int)$factura['id_comprobante']]);
             if ($factura['estado_fiscal']==='RECHAZADO') {
                 $summary['correccion']=FiscalRechazos::candidato($db,$factura);
             }
@@ -270,16 +319,27 @@ final class FiscalConsultas
             $socioIds = array_values(array_unique(array_map(static fn(array $item): int => (int)$item['id_socio'], $items)));
             $year = (int)($items[0]['anio'] ?? 0);
             $history = [];
+            $archivedHistory = [];
             if ($socioIds !== [] && $year > 0) {
                 $placeholders = implode(',', array_fill(0, count($socioIds), '?'));
                 $statement = $db->prepare(
-                    "SELECT id_socio, id_periodo, COUNT(DISTINCT id_comprobante) AS cantidad
-                     FROM fe_comprobante_lineas WHERE anio = ? AND id_socio IN ({$placeholders})
-                     GROUP BY id_socio, id_periodo"
+                    "SELECT DISTINCT l.id_socio, l.id_periodo, c.id_comprobante,
+                            CASE WHEN c.clase = 'FACTURA' THEN c.id_comprobante
+                                 ELSE c.id_comprobante_asociado END AS id_factura
+                     FROM fe_comprobante_lineas l
+                     JOIN fe_comprobantes c ON c.id_comprobante = l.id_comprobante
+                     WHERE l.anio = ? AND l.id_socio IN ({$placeholders})"
                 );
                 $statement->execute(array_merge([$year], $socioIds));
-                foreach ($statement->fetchAll(PDO::FETCH_ASSOC) as $row) {
-                    $history[(int)$row['id_socio'] . '-' . (int)$row['id_periodo']] = (int)$row['cantidad'];
+                $historyRows = $statement->fetchAll(PDO::FETCH_ASSOC);
+                $archivos = self::archivosVisuales($db, array_column($historyRows, 'id_factura'));
+                foreach ($historyRows as $row) {
+                    $key = (int)$row['id_socio'] . '-' . (int)$row['id_periodo'];
+                    if (isset($archivos[(int)$row['id_factura']])) {
+                        $archivedHistory[$key] = true;
+                    } else {
+                        $history[$key] = true;
+                    }
                 }
             }
 
@@ -289,7 +349,8 @@ final class FiscalConsultas
                 $item['facturacion'] = $paymentId > 0 ? ($byPayment[$paymentId] ?? null) : null;
                 $periodId = (int)($item['id_periodo'] ?? $item['mes'] ?? 0);
                 $socio = (int)$item['id_socio'];
-                $item['historial_fiscal'] = ($history[$socio . '-' . $periodId] ?? 0) + ($history[$socio . '-7'] ?? 0) > 0;
+                $item['historial_fiscal'] = isset($history[$socio . '-' . $periodId]) || isset($history[$socio . '-7']);
+                $item['historial_fiscal_archivado'] = isset($archivedHistory[$socio . '-' . $periodId]) || isset($archivedHistory[$socio . '-7']);
             }
             unset($item);
         } catch (Throwable $error) {

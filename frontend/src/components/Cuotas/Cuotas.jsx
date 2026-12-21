@@ -594,6 +594,7 @@ const CuotasTableRows = React.memo(function CuotasTableRows({
   writable,
   tipo,
   debtRowClass,
+  showArchivedFiscal,
   actionsRef,
 }) {
   return items.map((item) => {
@@ -692,7 +693,7 @@ const CuotasTableRows = React.memo(function CuotasTableRows({
         {!multiMode ? (
           <div className="mov-gridCell mov-gridCell--actions">
             <div className="mov-actionsInline">
-              {(isResolved && item.facturacion) || item.historial_fiscal ? (
+              {(isResolved && item.facturacion) || item.historial_fiscal || (showArchivedFiscal && item.historial_fiscal_archivado) ? (
                 <button
                   type="button"
                   className={`mov-iconBtn cuotas-invoice-btn ${
@@ -801,6 +802,7 @@ export default function Cuotas() {
   const [facturacionInfo, setFacturacionInfo] = useState(null);
   const [facturar, setFacturar] = useState(false);
   const [invoiceTarget, setInvoiceTarget] = useState(null);
+  const [showArchivedFiscal, setShowArchivedFiscal] = useState(false);
   const [reversalInfo, setReversalInfo] = useState(null);
   const paymentBusy = useRef(false);
   const reversalBusy = useRef(false);
@@ -2849,6 +2851,17 @@ export default function Cuotas() {
                 {recoveringFiscal ? "Recuperando cobro…" : "Recuperar cobro"}
               </button>
             ) : null}
+            {itemsPagina.some((item) => item.historial_fiscal_archivado) ? (
+              <button
+                type="button"
+                className="mov-btn mov-btn--ghost"
+                aria-pressed={showArchivedFiscal}
+                onClick={() => setShowArchivedFiscal((value) => !value)}
+                title="Consultar el historial fiscal de pruebas anuladas archivado sin modificar comprobantes"
+              >
+                {showArchivedFiscal ? "Ocultar archivados" : "Historial archivado"}
+              </button>
+            ) : null}
             <CuotasAdvancedFilters
               estadoPersona={estadoPersona}
               cobrador={cobrador}
@@ -3006,6 +3019,7 @@ export default function Cuotas() {
             writable={writable}
             tipo={tipo}
             debtRowClass={debtRowClass}
+            showArchivedFiscal={showArchivedFiscal}
             actionsRef={rowActionsRef}
           />
         </GlobalDivTable>

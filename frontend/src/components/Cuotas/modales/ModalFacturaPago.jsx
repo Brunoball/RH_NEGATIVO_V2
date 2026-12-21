@@ -201,6 +201,8 @@ export default function ModalFacturaPago({ open, target, writable = false, onClo
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [documents, setDocuments] = useState([]);
+  const currentDocuments = documents.filter((doc) => !doc.archivado_visual);
+  const archivedDocuments = documents.filter((doc) => doc.archivado_visual);
 
   const load = useCallback(async () => {
     if (!target) return;
@@ -281,7 +283,7 @@ export default function ModalFacturaPago({ open, target, writable = false, onClo
         <p className="fiscal-docs__empty">Este pago no tiene comprobantes fiscales. Los pagos registrados sin facturar no generan factura.</p>
       ) : null}
       <div className="fiscal-docs__list">
-        {documents.map((doc) => (
+        {currentDocuments.map((doc) => (
           <FiscalDocument
             key={doc.id_comprobante}
             doc={doc}
@@ -291,6 +293,21 @@ export default function ModalFacturaPago({ open, target, writable = false, onClo
             onRetry={retry}
           />
         ))}
+        {archivedDocuments.length > 0 ? (
+          <details className="fiscal-doc__detail" key={target ? `${target.id_socio}-${target.anio}-${target.id_periodo}` : "archivo"}>
+            <summary>Historial archivado · pruebas anuladas ({archivedDocuments.length})</summary>
+            {archivedDocuments.map((doc) => (
+              <FiscalDocument
+                key={doc.id_comprobante}
+                doc={doc}
+                writable={false}
+                busy={busy}
+                onDownload={downloadPdf}
+                onRetry={retry}
+              />
+            ))}
+          </details>
+        ) : null}
       </div>
     </CrudModal>
   );
