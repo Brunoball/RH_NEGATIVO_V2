@@ -89,7 +89,7 @@ if (!isset($options['sin-red'])) {
                     'entorno' => $entorno, 'cuit_emisor' => FiscalConfig::cuit(),
                     'punto_venta' => FiscalConfig::puntoVenta(), 'cbte_tipo' => $tipo,
                 ]);
-                if ($local > $ultimo) throw new FiscalException("Numeración local ({$local}) mayor que ARCA ({$ultimo}).");
+                if ($local !== $ultimo) throw new FiscalException("Serie requiere conciliación: ARCA {$ultimo} · local {$local}. No emitir hasta verificar.");
                 return "ARCA {$ultimo} · local {$local}";
             });
         }

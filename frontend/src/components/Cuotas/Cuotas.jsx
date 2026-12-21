@@ -24,7 +24,8 @@ import ModalComprobantePago from "../Global/Modales/ModalComprobantePago";
 import ModuleFeedback from "../Global/ModuleFeedback";
 import BotonExportarGlobal from "../Global/Botones/BotonExportarGlobal";
 import Toast from "../Global/Toast";
-import { canWrite } from "../_shared/auth/session";
+import { canWrite, getSession } from "../_shared/auth/session";
+import BASE_URL from "../../config/config";
 import {
   downloadPaymentReceiptPdf,
   openPaymentReceipt,
@@ -35,7 +36,11 @@ import { useCuotas } from "./hooks/useCuotas";
 import ModalPagoCuota from "./modales/ModalPagoCuota";
 import ModalCodigoBarras from "./modales/ModalCodigoBarras";
 import ModalFacturaPago, { verPdfFiscal } from "./modales/ModalFacturaPago";
-import { createIdempotencyTracker, newIdempotencyKey } from "../_shared/utils/idempotencia";
+import {
+  createIdempotencyTracker,
+  executeFiscalPayment,
+  newIdempotencyKey,
+} from "../_shared/utils/idempotencia";
 import "./Cuotas.css";
 
 const localToday = () => {
@@ -799,8 +804,23 @@ export default function Cuotas() {
   const [reversalInfo, setReversalInfo] = useState(null);
   const paymentBusy = useRef(false);
   const reversalBusy = useRef(false);
-  const paymentIdempotency = useRef(createIdempotencyTracker());
+  // Un mismo registro pendiente para los dos modales de cobro. Sobrevive
+  // al cierre del modal y a la recarga de esta pestaña, separado por usuario.
+  const [paymentIdempotency] = useState(() => {
+    let storage;
+    try { storage = window.sessionStorage; } catch { /* memoria */ }
+    const owner = getSession()?.usuario?.id;
+    return createIdempotencyTracker({
+      storage,
+      storageKey: owner == null ? null : `rh_fiscal_pending_v1:${String(BASE_URL || "").replace(/\/+$/, "")}:${owner}:${process.env.REACT_APP_E2E === "1" ? "mock" : "real"}`,
+    });
+  });
+  const [pendingFiscal, setPendingFiscal] = useState(() => paymentIdempotency.pending());
+  const [recoveringFiscal, setRecoveringFiscal] = useState(false);
+  const fiscalRequestBusy = useRef(false);
+  const [fiscalRefresh, setFiscalRefresh] = useState(0);
   const [barcodeOpen, setBarcodeOpen] = useState(false);
+  const [resumeBarcode, setResumeBarcode] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [printingAll, setPrintingAll] = useState(false);
   const [estadoTotales, setEstadoTotales] = useState({
@@ -818,28 +838,84 @@ export default function Cuotas() {
     return () => window.clearTimeout(timeout);
   }, [buscarSocio, buscarId]);
 
+  const refreshFiscalStatus = () => {
+    setFacturacionInfo({ consultando: true, disponible: false, motivo: "Consultando facturación…" });
+    setFiscalRefresh((value) => value + 1);
+  };
+
   useEffect(() => {
+    if (!paymentOpen && !barcodeOpen) return undefined;
     let active = true;
-    cuotasApi
-      .estadoFacturacion()
+    setFacturacionInfo({ consultando: true, disponible: false, motivo: "Consultando facturación…" });
+    cuotasApi.estadoFacturacion()
       .then((response) => {
-        if (active) {
-          setFacturacionInfo(response.facturacion || null);
-          setFacturar(Boolean(response.facturacion?.disponible));
+        if (!active) return;
+        if (typeof response?.facturacion?.disponible !== "boolean") {
+          throw new Error("El servidor no informó el estado fiscal.");
         }
+        setFacturacionInfo(response.facturacion);
+        setFacturar(response.facturacion.disponible);
       })
       .catch((error) => {
-        if (active) {
-          setFacturacionInfo({
-            disponible: false,
-            motivo: error?.message || "No se pudo consultar la facturación electrónica.",
-          });
-        }
+        if (active) setFacturacionInfo({
+          disponible: false,
+          errorConsulta: true,
+          motivo: error?.message || "No se pudo consultar la facturación electrónica.",
+        });
       });
-    return () => {
-      active = false;
-    };
-  }, []);
+    return () => { active = false; };
+  }, [paymentOpen, barcodeOpen, fiscalRefresh]);
+
+  const ensureNoPendingFiscal = () => {
+    if (!paymentIdempotency.pending()) return true;
+    setFeedback({ type: "warning", message: "Hay un cobro fiscal sin confirmar. Usá Recuperar cobro antes de registrar otro." });
+    return false;
+  };
+
+  const openBarcode = () => {
+    if (!ensureNoPendingFiscal()) return;
+    setFacturacionInfo({ consultando: true, disponible: false, motivo: "Consultando facturación…" });
+    setBarcodeOpen(true);
+  };
+
+  const sendFiscalOperation = async (operation, recovering = false) => {
+    if (fiscalRequestBusy.current) throw new Error("La operación fiscal ya se está procesando.");
+    fiscalRequestBusy.current = true;
+    setPendingFiscal(operation);
+    try {
+      const response = await executeFiscalPayment({
+        tracker: paymentIdempotency,
+        operation,
+        recovering,
+        send: (payload, multiple) => multiple ? cuotasApi.registrarPagos(payload) : cuotasApi.registrarPago(payload),
+      });
+      setPendingFiscal(null);
+      return response;
+    } catch (err) {
+      setPendingFiscal(paymentIdempotency.pending());
+      if (err.fiscalUncertain) {
+        // La confirmación original queda disponible fuera del modal.
+        setPaymentOpen(false);
+        setBarcodeOpen(false);
+        setFeedback({ type: "warning", message: err.message });
+      }
+      throw err;
+    } finally {
+      fiscalRequestBusy.current = false;
+    }
+  };
+
+  const registerQuotaPayment = (payload, { multiple = false, invoice = false } = {}) => {
+    if (paymentIdempotency.pending()) throw new Error("Recuperá primero el cobro fiscal pendiente.");
+    if (facturacionInfo?.consultando || facturacionInfo?.errorConsulta || !facturacionInfo) {
+      throw new Error("No se pudo verificar la disponibilidad fiscal. Reintentá la consulta.");
+    }
+    if (invoice && !facturacionInfo.disponible) {
+      throw new Error("La facturación no está disponible. Actualizá el estado fiscal.");
+    }
+    if (!invoice) return multiple ? cuotasApi.registrarPagos(payload) : cuotasApi.registrarPago(payload);
+    return sendFiscalOperation(paymentIdempotency.begin({ ...payload, facturar: true }, multiple));
+  };
 
   const filtroBuscar = debouncedBuscarSocio.trim();
   const filtroIdSocio = debouncedBuscarId.trim();
@@ -1393,6 +1469,7 @@ export default function Cuotas() {
   };
 
   const openPayment = (row = null) => {
+    if (!ensureNoPendingFiscal()) return;
     setFeedback(null);
     setPaymentMode("single");
     setPaymentContext(null);
@@ -1413,8 +1490,7 @@ export default function Cuotas() {
       id_medio_pago: "",
     };
     setPaymentForm(resolved);
-    setFacturar(Boolean(facturacionInfo?.disponible));
-    paymentIdempotency.current.reset();
+    setFacturacionInfo({ consultando: true, disponible: false, motivo: "Consultando facturación…" });
     setPaymentOpen(true);
     loadPaymentPeriods(resolved.id_socio, resolved.anio, resolved.fecha_pago, {
       selectedMonths: resolved.meses,
@@ -1424,6 +1500,7 @@ export default function Cuotas() {
   };
 
   const openMultiplePayment = () => {
+    if (!ensureNoPendingFiscal()) return;
     if (!selectedCount) {
       setFeedback({
         type: "error",
@@ -1475,8 +1552,7 @@ export default function Cuotas() {
         };
       }),
     });
-    setFacturar(Boolean(facturacionInfo?.disponible));
-    paymentIdempotency.current.reset();
+    setFacturacionInfo({ consultando: true, disponible: false, motivo: "Consultando facturación…" });
     setPaymentOpen(true);
     setMultiMode(false);
   };
@@ -2124,22 +2200,21 @@ export default function Cuotas() {
     // Facturación: el frontend sólo indica la intención. Importes, receptor,
     // tipo, punto de venta, numeración y CAE los determina el backend.
     if (paymentBusy.current) return;
-    const invoiceRequested = Boolean(facturacionInfo?.disponible && facturar);
-    const withInvoice = (payload) => {
-      if (!invoiceRequested) return payload;
-      const fiscalPayload = { ...payload, facturar: true };
-      return {
-        ...fiscalPayload,
-        idempotency_key: paymentIdempotency.current.keyFor(fiscalPayload),
-      };
-    };
+    if (!ensureNoPendingFiscal()) return;
+    if (!facturacionInfo || facturacionInfo.consultando || facturacionInfo.errorConsulta) {
+      setFeedback({ type: "warning", message: "Esperá la verificación de facturación o reintentá la consulta." });
+      return;
+    }
+    const invoiceRequested = Boolean(facturar && facturacionInfo.disponible);
+    const registerSingle = (payload) => registerQuotaPayment(payload, { invoice: invoiceRequested });
+    const registerMultiple = (payload) => registerQuotaPayment(payload, { multiple: true, invoice: invoiceRequested });
 
     paymentBusy.current = true;
     setSaving(true);
     try {
       let response;
       if (paymentMode === "multiple") {
-        response = await cuotasApi.registrarPagos(withInvoice({
+        response = await registerMultiple({
           fecha_pago: paymentForm.fecha_pago,
           id_medio_pago: Number(paymentForm.id_medio_pago),
           pagos: paymentForm.pagos.map((payment) => ({
@@ -2148,9 +2223,9 @@ export default function Cuotas() {
             mes: Number(payment.mes),
             monto: Number(decimalInput(payment.monto)),
           })),
-        }));
+        });
       } else if (paymentForm.aplicar_familia && family) {
-        response = await cuotasApi.registrarPagos(withInvoice({
+        response = await registerMultiple({
           modo_pago: "FAMILIAR",
           fecha_pago: paymentForm.fecha_pago,
           id_medio_pago: Number(paymentForm.id_medio_pago),
@@ -2169,9 +2244,9 @@ export default function Cuotas() {
                 }
               : {}),
           })),
-        }));
+        });
       } else if (selectedMonthIds.length > 1) {
-        response = await cuotasApi.registrarPagos(withInvoice({
+        response = await registerMultiple({
           fecha_pago: paymentForm.fecha_pago,
           id_medio_pago: Number(paymentForm.id_medio_pago),
           pagos: selectedMonthIds.map((monthId) => {
@@ -2196,9 +2271,9 @@ export default function Cuotas() {
               ),
             };
           }),
-        }));
+        });
       } else {
-        response = await cuotasApi.registrarPago(withInvoice({
+        response = await registerSingle({
           id_socio: Number(paymentForm.id_socio),
           anio: Number(paymentForm.anio),
           mes: Number(selectedMonthIds[0]),
@@ -2214,9 +2289,8 @@ export default function Cuotas() {
           ),
           id_medio_pago: Number(paymentForm.id_medio_pago),
           aplicar_familia: false,
-        }));
+        });
       }
-      paymentIdempotency.current.reset();
 
       const selectedMedium = (catalogos.medios_pago || []).find(
         (item) =>
@@ -2350,7 +2424,7 @@ export default function Cuotas() {
       // Conservamos pestaña, período, página y posición de la tabla. El pago
       // desaparece de Deudores al refrescar, pero el usuario sigue exactamente
       // en el contexto desde el que abrió el modal.
-      await Promise.all([cargar(), cargarTotalesEstado()]);
+      await Promise.allSettled([cargar(), cargarTotalesEstado()]);
       const fiscalState = response.facturacion?.estado;
       setFeedback({
         type: !response.facturacion || fiscalState === "AUTORIZADO" ? "success" : "warning",
@@ -2359,8 +2433,7 @@ export default function Cuotas() {
           : "Período pagado correctamente.",
       });
     } catch (err) {
-      if (invoiceRequested) paymentIdempotency.current.markUncertain(err);
-      setFeedback({ type: "error", message: err.message });
+      setFeedback({ type: err.fiscalUncertain ? "warning" : "error", message: err.message });
     } finally {
       paymentBusy.current = false;
       setSaving(false);
@@ -2371,6 +2444,7 @@ export default function Cuotas() {
   const deleteInvoiceAuthorized = deleteRow?.facturacion?.estado_fiscal === "AUTORIZADO";
 
   const requestDeletePayment = async (item) => {
+    if (!ensureNoPendingFiscal()) return;
     setReversalInfo(null);
     setDeleteRow(item);
     if (!item?.facturacion || item.facturacion.estado_fiscal !== "AUTORIZADO") return;
@@ -2419,6 +2493,7 @@ export default function Cuotas() {
   };
 
   const deletePayment = async (confirmation = {}) => {
+    if (paymentIdempotency.pending()) throw new Error("Recuperá el cobro pendiente antes de modificar cuotas.");
     if (deleteIsInvoiced) {
       if (!deleteInvoiceAuthorized) {
         throw new Error("La facturación de este pago está en curso o requiere revisión. No se puede revertir todavía.");
@@ -2439,6 +2514,7 @@ export default function Cuotas() {
   };
 
   const condonePayment = async () => {
+    if (paymentIdempotency.pending()) throw new Error("Recuperá el cobro pendiente antes de modificar cuotas.");
     if (!condoneRow) return null;
     const response = await cuotasApi.condonarPago({
       id_socio: Number(condoneRow.id_socio),
@@ -2544,7 +2620,9 @@ export default function Cuotas() {
     toggleSelection,
     printPaymentRow,
     openPayment,
-    setCondoneRow,
+    setCondoneRow: (item) => {
+      if (ensureNoPendingFiscal()) setCondoneRow(item);
+    },
     setDeleteRow: requestDeletePayment,
     openInvoices: (item) =>
       setInvoiceTarget({
@@ -2694,6 +2772,12 @@ export default function Cuotas() {
   const handleBarcodeSaved = async ({ type, response }) => {
     captureScroll();
     const fiscal = response?.facturacion;
+    if (fiscal && response.comprobante) {
+      setBarcodeOpen(false);
+      setResumeBarcode(true);
+      setReceiptFiscal(fiscal);
+      setReceipt(enrichPaymentReceipt(response.comprobante));
+    }
     setFeedback({
       type: !fiscal || fiscal.estado === "AUTORIZADO" ? "success" : "warning",
       message:
@@ -2703,7 +2787,34 @@ export default function Cuotas() {
             ? response.mensaje || fiscal.mensaje
             : "Período pagado correctamente.",
     });
-    await Promise.all([cargar(), cargarTotalesEstado(), cargarCatalogos()]);
+    await Promise.allSettled([cargar(), cargarTotalesEstado(), cargarCatalogos()]);
+  };
+
+  const recoverFiscalPayment = async () => {
+    const operation = paymentIdempotency.pending();
+    if (!operation || fiscalRequestBusy.current || recoveringFiscal) return;
+    setRecoveringFiscal(true);
+    setFeedback(null);
+    try {
+      // El POST exacto devuelve el resultado original si ya existe; si nunca
+      // llegó, ejecuta solamente la intención que el usuario había confirmado.
+      const response = await sendFiscalOperation(operation, true);
+      setPaymentOpen(false);
+      setBarcodeOpen(false);
+      setReceiptFiscal(response.facturacion);
+      setReceipt(enrichPaymentReceipt(response.comprobante));
+      clearMultipleSelection();
+      captureScroll();
+      setFeedback({
+        type: response.facturacion.estado === "AUTORIZADO" ? "success" : "warning",
+        message: response.mensaje || response.facturacion.mensaje,
+      });
+      await Promise.allSettled([cargar(), cargarTotalesEstado(), cargarCatalogos()]);
+    } catch (err) {
+      setFeedback({ type: err.fiscalUncertain ? "warning" : "error", message: err.message });
+    } finally {
+      setRecoveringFiscal(false);
+    }
   };
 
   const deletingAnnual = Boolean(
@@ -2731,6 +2842,13 @@ export default function Cuotas() {
         headFiltersContainerClassName="cuotas-head-filters"
         headerActions={
           <>
+            {writable && pendingFiscal ? (
+              <button type="button" className="mov-btn mov-btn--primary"
+                onClick={recoverFiscalPayment} disabled={recoveringFiscal || fiscalRequestBusy.current}
+                title="Consulta el resultado o registra sólo la confirmación original si no se había guardado">
+                {recoveringFiscal ? "Recuperando cobro…" : "Recuperar cobro"}
+              </button>
+            ) : null}
             <CuotasAdvancedFilters
               estadoPersona={estadoPersona}
               cobrador={cobrador}
@@ -2745,7 +2863,7 @@ export default function Cuotas() {
               <button
                 type="button"
                 className="mov-btn mov-btn--ghost cuotas-barcode-action"
-                onClick={() => setBarcodeOpen(true)}
+                onClick={openBarcode}
                 title="Registrar una cuota leyendo el código del comprobante"
               >
                 <FontAwesomeIcon icon={faBarcode} />
@@ -2776,7 +2894,9 @@ export default function Cuotas() {
         notice={
           !writable
             ? "Tu usuario tiene permiso de consulta. Registrar, condonar y eliminar cuotas está deshabilitado."
-            : null
+            : pendingFiscal
+              ? "Hay un cobro fiscal sin confirmar. Usá Recuperar cobro; no vuelvas a registrarlo."
+              : null
         }
       >
         <ModuleFeedback
@@ -3001,7 +3121,7 @@ export default function Cuotas() {
               <button
                 type="button"
                 className="mov-btn cuotas-lower-action cuotas-barcode-lower-action"
-                onClick={() => setBarcodeOpen(true)}
+                onClick={openBarcode}
                 title="Registrar una cuota leyendo el código del comprobante"
               >
                 <FontAwesomeIcon icon={faBarcode} />
@@ -3101,6 +3221,7 @@ export default function Cuotas() {
         facturacion={facturacionInfo}
         facturar={facturar}
         setFacturar={setFacturar}
+        onRefreshFiscal={refreshFiscalStatus}
       />
 
       <ModalComprobantePago
@@ -3111,6 +3232,10 @@ export default function Cuotas() {
         onClose={() => {
           setReceipt(null);
           setReceiptFiscal(null);
+          if (resumeBarcode) {
+            setResumeBarcode(false);
+            openBarcode();
+          }
         }}
         onPrint={() => openPaymentReceipt(receipt, { openPrintDialog: true })}
         onExportPdf={() => downloadPaymentReceiptPdf(receipt)}
@@ -3122,6 +3247,8 @@ export default function Cuotas() {
         mediosPago={catalogos.medios_pago || []}
         onSaved={handleBarcodeSaved}
         facturacion={facturacionInfo}
+        onRefreshFiscal={refreshFiscalStatus}
+        registerQuotaPayment={registerQuotaPayment}
       />
 
       <ModalFacturaPago

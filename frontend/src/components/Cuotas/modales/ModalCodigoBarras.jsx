@@ -12,7 +12,6 @@ import {
 import CrudModal from "../../Global/Modales/CrudModal";
 import ModalEliminarGlobal from "../../Global/Modales/ModalEliminarGlobal";
 import { cuotasApi } from "../api/cuotasApi";
-import { createIdempotencyTracker } from "../../_shared/utils/idempotencia";
 import { FloatingField } from "../../Global/Formularios/TabbedForm";
 import "./ModalCodigoBarras.css";
 
@@ -95,10 +94,12 @@ export default function ModalCodigoBarras({
   mediosPago = [],
   onSaved,
   facturacion = null,
+  onRefreshFiscal,
+  registerQuotaPayment,
 }) {
   const inputRef = useRef(null);
   const saveBusy = useRef(false);
-  const idempotencyRef = useRef(createIdempotencyTracker());
+  const codeRef = useRef("");
   const [facturar, setFacturar] = useState(Boolean(facturacion?.disponible));
   const requestIdRef = useRef(0);
   const [code, setCode] = useState("");
@@ -127,7 +128,9 @@ export default function ModalCodigoBarras({
   const amountOptions = Array.isArray(principal?.opciones_monto)
     ? principal.opciones_monto
     : [];
-  const canRegister = Boolean(principal?.puede_pagar);
+  const scanMatches = Boolean(parsed?.valid && parsed.digits === code.replace(/\D/g, ""));
+  const canRegister = Boolean(!loading && scanMatches && principal?.puede_pagar);
+  const fiscalStatusUnknown = !facturacion || facturacion.consultando || facturacion.errorConsulta;
   const state = String(principal?.estado || "").toUpperCase();
   const statusLabel = canRegister
     ? "Pendiente"
@@ -141,6 +144,7 @@ export default function ModalCodigoBarras({
 
   const reset = () => {
     requestIdRef.current += 1;
+    codeRef.current = "";
     setCode("");
     setParsed(null);
     setContext(null);
@@ -158,9 +162,30 @@ export default function ModalCodigoBarras({
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      requestIdRef.current += 1;
+      setConfirmAction(null);
+      return;
+    }
     reset();
   }, [open]);
+
+  // Borrar el contexto en el mismo evento, no al finalizar el debounce:
+  // ningún botón o confirmación puede usar el código del socio anterior.
+  const changeCode = (next) => {
+    if (saveBusy.current || confirmAction) return;
+    const value = next.replace(/[^0-9-]/g, "");
+    if (value === codeRef.current) return;
+    requestIdRef.current += 1;
+    codeRef.current = value;
+    setCode(value);
+    setParsed(null);
+    setContext(null);
+    setError("");
+    setLoading(Boolean(parsePaymentBarcode(value).valid));
+    setConfirmAction(null);
+    setFacturar(Boolean(facturacion?.disponible));
+  };
 
   useEffect(() => {
     if (open) setFacturar(Boolean(facturacion?.disponible));
@@ -257,7 +282,9 @@ export default function ModalCodigoBarras({
   };
 
   const revalidate = async () => {
-    if (!parsed) throw new Error("El código no está listo.");
+    if (!parsed?.valid || parsed.digits !== codeRef.current.replace(/\D/g, "")) {
+      throw new Error("Esperá a que se valide el código actual.");
+    }
     const latest = await cuotasApi.contextoPago({
       id_socio: parsed.partnerId,
       anio: parsed.year,
@@ -269,6 +296,9 @@ export default function ModalCodigoBarras({
         latest?.principal?.motivo_no_disponible ||
           "La cuota ya no está disponible.",
       );
+    }
+    if (parsed.digits !== codeRef.current.replace(/\D/g, "")) {
+      throw new Error("El código cambió. Volvé a validarlo antes de registrar.");
     }
     return latest;
   };
@@ -282,25 +312,19 @@ export default function ModalCodigoBarras({
       mes: parsed.periodId,
       fecha_pago: localToday(),
       monto: Number(amount),
+      monto_personalizado: customAmount,
       id_medio_pago: Number(mediumId),
       aplicar_familia: false,
     };
     const invoice = Boolean(facturacion?.disponible && facturar);
-    if (!invoice) return cuotasApi.registrarPago(payload);
-    const fiscalPayload = { ...payload, facturar: true };
-    try {
-      return await cuotasApi.registrarPago({
-        ...fiscalPayload,
-        idempotency_key: idempotencyRef.current.keyFor(fiscalPayload),
-      });
-    } catch (requestError) {
-      idempotencyRef.current.markUncertain(requestError);
-      throw requestError;
-    }
+    return registerQuotaPayment(payload, { invoice });
   };
 
   const save = async ({ condoned }) => {
-    if (!parsed || !principal) throw new Error("El código no está listo.");
+    if (!canRegister || !parsed || !principal || parsed.digits !== codeRef.current.replace(/\D/g, "")) {
+      throw new Error("Esperá a que se valide el código actual.");
+    }
+    if (!condoned && fiscalStatusUnknown) throw new Error("Reintentá la consulta de facturación.");
     if (saving || saveBusy.current) throw new Error("La operación ya se está procesando.");
     if (!condoned && !mediumId) {
       throw new Error("Seleccioná el medio de pago.");
@@ -323,7 +347,6 @@ export default function ModalCodigoBarras({
           })
         : await registerPayment();
 
-      idempotencyRef.current.reset();
       try {
         const refresh = onSaved?.({
           type: condoned ? "condoned" : "paid",
@@ -336,9 +359,10 @@ export default function ModalCodigoBarras({
       }
       return response;
     } catch (saveError) {
-      const message = saveError.message || "No se pudo completar la operación.";
-      setError(message);
-      throw new Error(message);
+      // Los errores de confirmación se muestran en un solo toast. En una
+      // respuesta incierta, el padre cierra el modal y muestra Recuperar cobro.
+      if (saveError.fiscalUncertain) setConfirmAction(null);
+      throw saveError;
     } finally {
       saveBusy.current = false;
       setSaving(false);
@@ -365,6 +389,7 @@ export default function ModalCodigoBarras({
         title="Registro por código de barras"
         subtitle="Escaneá el comprobante o ingresá P + AA + ID del socio."
         onClose={close}
+        saving={saving}
         onSubmit={preventScannerFormSubmit}
         hideCancel
         hideSubmit
@@ -384,15 +409,13 @@ export default function ModalCodigoBarras({
                 autoComplete="off"
                 maxLength={24}
                 value={code}
-                onChange={(event) =>
-                  setCode(event.target.value.replace(/[^0-9-]/g, ""))
-                }
+                onChange={(event) => changeCode(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") preventScannerFormSubmit(event);
                 }}
                 placeholder="Ej.: 126-1393"
                 aria-label="Código de barras"
-                disabled={saving}
+                disabled={saving || Boolean(confirmAction)}
               />
             </FloatingField>
             <small>
@@ -535,7 +558,13 @@ export default function ModalCodigoBarras({
                   />
                   <span>Facturar pago</span>
                   {facturacion?.simulado ? <small>(simulado)</small> : null}
+                  {!facturacion?.disponible ? <small>{facturacion?.motivo || "Consultando facturación…"}</small> : null}
                 </label>
+                {!facturacion?.disponible && !facturacion?.consultando ? (
+                  <button type="button" className="mov-btn mov-btn--ghost" onClick={onRefreshFiscal}>
+                    Reintentar consulta fiscal
+                  </button>
+                ) : null}
 
                 <div className="barcode-payment-total">
                   <span>Total a registrar</span>
@@ -560,7 +589,7 @@ export default function ModalCodigoBarras({
                     type="button"
                     className="mov-btn barcode-pay-button"
                     onClick={() => setConfirmAction("pay")}
-                    disabled={saving || !mediumId || !(Number(amount) > 0)}
+                    disabled={saving || fiscalStatusUnknown || !mediumId || !(Number(amount) > 0)}
                   >
                     <FontAwesomeIcon icon={faCheck} />
                     Registrar pago
@@ -578,7 +607,10 @@ export default function ModalCodigoBarras({
       </CrudModal>
 
       <ModalEliminarGlobal
-        open={Boolean(confirmAction)}
+        open={open && Boolean(confirmAction)}
+        showSuccessToast={false}
+        confirmOnEnter={false}
+        confirmDisabled={!canRegister || (confirmAction === "pay" && fiscalStatusUnknown)}
         operacion={confirmAction === "condone" ? "advertencia" : "exito"}
         row={principal}
         onClose={() => setConfirmAction(null)}

@@ -24,25 +24,99 @@ export const newIdempotencyKey = () => {
     .slice(2)}`.slice(0, 40);
 };
 
-export const createIdempotencyTracker = () => {
+// Sólo respuestas funcionales explícitas del backend pueden descartar una
+// operación que nunca se confirmó. HTTP 200 inválido, 401, 408, 409 ambiguo,
+// 429, 5xx y errores de red conservan la intención.
+const DEFINITIVE_CODES = new Set([
+  "VALIDATION_ERROR", "FACTURAR_INVALIDO", "IDEMPOTENCIA_REQUERIDA",
+  "FACTURACION_DESHABILITADA", "FACTURACION_NO_HABILITADA",
+  "FACTURACION_CONFIGURACION_INCOMPLETA", "FACTURACION_SIN_MIGRACION",
+  "RECEPTOR_SIN_DOCUMENTO", "RECEPTOR_INEXISTENTE", "E2E_SCOPE_BLOCKED",
+  "SOCIO_NO_ENCONTRADO", "SOCIO_INACTIVO", "CUOTA_NO_CORRESPONDE",
+  "CUOTA_YA_REGISTRADA", "MODALIDAD_NO_DISPONIBLE", "MONTO_INVALIDO",
+  "MONTO_NO_CONFIGURADO", "CATEGORIA_INACTIVA", "PAGO_FAMILIAR_DESACTUALIZADO",
+]);
+
+export const isDefinitiveFiscalPaymentError = (error) =>
+  [400, 404, 409, 422].includes(Number(error?.status)) &&
+  DEFINITIVE_CODES.has(error?.code) && error?.data?.exito === false;
+
+export const createIdempotencyTracker = ({ storage, storageKey } = {}) => {
   let current = null;
+  try {
+    const saved = storageKey && JSON.parse(storage?.getItem(storageKey) || "null");
+    if (saved && typeof saved.key === "string" &&
+        /^[A-Za-z0-9_-]{16,80}$/.test(saved.key) &&
+        saved.payload?.facturar === true && typeof saved.multiple === "boolean") {
+      current = saved;
+    }
+  } catch { /* almacenamiento no disponible */ }
+
+  const persist = () => {
+    try {
+      if (!storageKey) return;
+      if (current) storage?.setItem(storageKey, JSON.stringify(current));
+      else storage?.removeItem(storageKey);
+    } catch { /* protección en memoria si el navegador bloquea storage */ }
+  };
   return {
-    keyFor(payload) {
-      const fingerprint = JSON.stringify(payload);
-      if (current && current.fingerprint === fingerprint && current.uncertain) {
-        return current.key;
-      }
-      current = { key: newIdempotencyKey(), fingerprint, uncertain: false };
-      return current.key;
+    pending: () => current,
+    begin(payload, multiple = false) {
+      if (current) throw new Error("Hay un cobro fiscal sin confirmar. Recuperá primero esa operación.");
+      if (payload?.facturar !== true || typeof multiple !== "boolean") throw new Error("Intención fiscal inválida.");
+      // Copia serializada: nunca depende del formulario que el usuario edite después.
+      current = { key: newIdempotencyKey(), payload: JSON.parse(JSON.stringify(payload)), multiple };
+      persist();
+      return current;
     },
-    // Resultado desconocido: se conserva la clave para un reintento idéntico.
-    markUncertain(error) {
-      const status = Number(error?.status || 0);
-      if (current && (!status || status >= 500)) current.uncertain = true;
-      else current = null;
+    request(operation) {
+      if (!current || operation?.key !== current.key) throw new Error("La operación fiscal cambió.");
+      return { ...current.payload, idempotency_key: current.key };
     },
     reset() {
       current = null;
+      persist();
     },
   };
+};
+
+// Una respuesta HTTP exitosa pero incompleta no confirma un cobro fiscal.
+export const validateFiscalPaymentResponse = (response) => {
+  if (response?.exito !== true || !Array.isArray(response.items) || !response.items.length ||
+      !response.comprobante || !Number(response.facturacion?.id_operacion) ||
+      !Array.isArray(response.facturacion?.comprobantes) || !response.facturacion.comprobantes.length ||
+      !["AUTORIZADO", "PENDIENTE", "RECHAZADO", "PARCIAL"].includes(response.facturacion?.estado)) {
+    throw new Error("El servidor no confirmó el resultado del cobro fiscal.");
+  }
+  return response;
+};
+
+
+// En recuperación, ciertos conflictos pueden indicar que la primera petición
+// todavía estaba siendo confirmada. Conservamos la clave en esos casos.
+const AMBIGUOUS_ON_RECOVERY = new Set([
+  "CUOTA_YA_REGISTRADA", "MODALIDAD_NO_DISPONIBLE",
+  "FACTURACION_NO_HABILITADA", "FACTURACION_DESHABILITADA",
+  "FACTURACION_CONFIGURACION_INCOMPLETA", "FACTURACION_SIN_MIGRACION",
+]);
+
+export const executeFiscalPayment = async ({ tracker, operation, send, recovering = false }) => {
+  try {
+    const response = validateFiscalPaymentResponse(
+      await send(tracker.request(operation), operation.multiple),
+    );
+    tracker.reset();
+    return response;
+  } catch (err) {
+    if (isDefinitiveFiscalPaymentError(err) && (!recovering || !AMBIGUOUS_ON_RECOVERY.has(err.code))) {
+      tracker.reset();
+      throw err;
+    }
+    const uncertain = new Error(
+      "No se pudo confirmar el resultado. No vuelvas a cobrar. Usá Recuperar cobro para consultar/reintentar la operación original. " +
+      (err?.message || ""),
+    );
+    uncertain.fiscalUncertain = true;
+    throw uncertain;
+  }
 };

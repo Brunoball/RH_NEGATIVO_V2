@@ -155,6 +155,7 @@ export default function ModalPagoCuota({
   facturacion = null,
   facturar = false,
   setFacturar = () => {},
+  onRefreshFiscal,
 }) {
   const [activePaymentTab, setActivePaymentTab] = useState("periods");
   const [familyExpanded, setFamilyExpanded] = useState(false);
@@ -314,6 +315,7 @@ export default function ModalPagoCuota({
       }
       submitDisabled={
         contextLoading ||
+        (!registrationTabActive && (!facturacion || facturacion.consultando || facturacion.errorConsulta)) ||
         (registrationTabActive
           ? !registrationReady ||
             registrationPaid ||
@@ -346,6 +348,7 @@ export default function ModalPagoCuota({
                   : `${selectedMonthIds.length} ${selectedMonthIds.length === 1 ? "período seleccionado" : "períodos seleccionados"}`}
           </small>
           {!registrationTabActive ? (
+            <>
             <label
               className={`cuotas-invoice-option ${facturacion?.disponible ? "" : "is-disabled"}`}
               title={facturacion?.disponible ? "Emitir Factura C al registrar el pago" : facturacion?.motivo || "Facturación no disponible"}
@@ -359,8 +362,14 @@ export default function ModalPagoCuota({
               />
               <span>Facturar pago</span>
               {facturacion?.simulado ? <small>(simulado)</small> : null}
-              {!facturacion?.disponible && facturacion?.motivo ? <small>{facturacion.motivo}</small> : null}
+              {!facturacion?.disponible ? <small>{facturacion?.motivo || "Consultando facturación…"}</small> : null}
             </label>
+            {!facturacion?.disponible && !facturacion?.consultando ? (
+              <button type="button" className="mov-btn mov-btn--ghost" onClick={onRefreshFiscal}>
+                Reintentar consulta fiscal
+              </button>
+            ) : null}
+            </>
           ) : null}
         </div>
       }

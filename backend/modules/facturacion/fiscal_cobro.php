@@ -59,6 +59,15 @@ final class FiscalCobro
         $db = $auth['db'];
         FiscalRepo::requerirTablas($db);
 
+        $key = self::claveIdempotencia($body['idempotency_key'] ?? null);
+        $hash = self::hashSolicitud($body);
+        $userId = isset($auth['id_usuario']) ? (int)$auth['id_usuario'] : null;
+
+        // Recuperar una operación confirmada no depende de que la emisión
+        // siga habilitada. La intención original ya está persistida.
+        $existing = FiscalRepo::operacionPorClave($db, $key);
+        if ($existing !== null) return self::reintento($auth, $existing, $hash, 'COBRO');
+
         $availability = FiscalContexto::disponibilidad($auth);
         if (!$availability['disponible']) {
             throw new FiscalException(
@@ -68,12 +77,6 @@ final class FiscalCobro
             );
         }
         $entorno = (string)$availability['entorno'];
-        $key = self::claveIdempotencia($body['idempotency_key'] ?? null);
-        $hash = self::hashSolicitud($body);
-        $userId = isset($auth['id_usuario']) ? (int)$auth['id_usuario'] : null;
-
-        $existing = FiscalRepo::operacionPorClave($db, $key);
-        if ($existing !== null) return self::reintento($auth, $existing, $hash, 'COBRO');
 
         $operationId = null;
         $comprobantes = [];
@@ -120,7 +123,7 @@ final class FiscalCobro
     private static function reintento(array $auth, array $operation, string $hash, string $tipo): array
     {
         if (($operation['id_usuario'] ?? null) != ($auth['id_usuario'] ?? null)
-            || $operation['entorno'] !== FiscalContexto::disponibilidad($auth)['entorno']
+            || FiscalContexto::esSolicitudE2E($auth) !== ($operation['entorno'] === 'MOCK')
             || !hash_equals((string)$operation['hash_solicitud'], $hash) || $operation['tipo'] !== $tipo) {
             throw new FiscalException('La clave de operación ya fue utilizada con datos distintos.', 'IDEMPOTENCIA_CONFLICTO', 409);
         }
@@ -130,7 +133,11 @@ final class FiscalCobro
         }
         $db = $auth['db'];
         $ids = array_map(static fn(array $row): int => (int)$row['id_comprobante'], FiscalRepo::comprobantesOperacion($db, (int)$operation['id_operacion']));
-        self::procesar($auth, $ids);
+        // El servicio mantiene su propio control de entorno/emisión; si la
+        // integración fue cortada, devolvemos igualmente el cobro existente.
+        if (FiscalContexto::puedeConsultarEntorno((string)$operation['entorno'])) {
+            self::procesar($auth, $ids);
+        }
         return $response + [
             'facturacion' => FiscalConsultas::resumenOperacion($db, (int)$operation['id_operacion']),
             'reintento_idempotente' => true,

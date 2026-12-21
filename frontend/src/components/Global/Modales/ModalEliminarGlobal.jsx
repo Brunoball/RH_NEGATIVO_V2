@@ -145,6 +145,8 @@ export default function ModalEliminarGlobal({
   reasonRequired = false,
   initialReason = "",
   closeOnSuccess = true,
+  showSuccessToast = true,
+  confirmOnEnter = true,
   confirmDisabled = false,
   modalClassName = "",
   fixedHeight = false,
@@ -154,6 +156,7 @@ export default function ModalEliminarGlobal({
   useAnimatedModalSize(modalRef, open && !fixedHeight);
   const reasonRef = useRef(null);
   const [processing, setProcessing] = useState(false);
+  const confirmBusyRef = useRef(false);
   const [reason, setReason] = useState(upper(initialReason));
   const [localToast, setLocalToast] = useState(null);
 
@@ -220,7 +223,7 @@ export default function ModalEliminarGlobal({
   }, [isLoading, onClose]);
 
   const confirm = useCallback(async () => {
-    if (isLoading || confirmDisabled || typeof onConfirm !== "function") return;
+    if (confirmBusyRef.current || isLoading || confirmDisabled || typeof onConfirm !== "function") return;
     const cleanReason = reason.trim();
     if (showReason && reasonRequired && !cleanReason) {
       showToast("error", "Tenés que completar el motivo para continuar.", 4200);
@@ -239,6 +242,7 @@ export default function ModalEliminarGlobal({
       return;
     }
 
+    confirmBusyRef.current = true;
     setProcessing(true);
     showToast("cargando", resolvedLoadingMessage, 12000);
     let shouldClose = false;
@@ -254,16 +258,19 @@ export default function ModalEliminarGlobal({
           result.mensaje || result.message || resolvedErrorMessage,
         );
       }
-      showToast("exito", result?.mensaje || resolvedSuccessMessage, 2800);
+      if (showSuccessToast) showToast("exito", result?.mensaje || resolvedSuccessMessage, 2800);
+      else setLocalToast(null);
       shouldClose = closeOnSuccess;
     } catch (error) {
       showToast("error", error?.message || resolvedErrorMessage, 4200);
     } finally {
+      confirmBusyRef.current = false;
       setProcessing(false);
       if (shouldClose) onClose?.();
     }
   }, [
     closeOnSuccess,
+    showSuccessToast,
     confirmDisabled,
     isLoading,
     onBeforeConfirm,
@@ -292,6 +299,11 @@ export default function ModalEliminarGlobal({
         event.preventDefault();
         event.stopImmediatePropagation();
         close();
+      } else if (event.key === "Enter" && !confirmOnEnter) {
+        // El lector HID termina con Enter. Nunca debe confirmar un cobro
+        // anterior sólo porque se leyó otro código mientras el modal está abierto.
+        event.preventDefault();
+        event.stopImmediatePropagation();
       } else if (
         event.key === "Enter" &&
         event.target?.tagName !== "TEXTAREA" &&
@@ -308,7 +320,7 @@ export default function ModalEliminarGlobal({
       window.clearTimeout(focusTimer);
       document.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [close, confirm, confirmDisabled, isLoading, open, showReason]);
+  }, [close, confirm, confirmOnEnter, confirmDisabled, isLoading, open, showReason]);
 
   if (!open) return null;
 

@@ -240,7 +240,7 @@ export default function ModalComprobantePago({
             onClick={onPrint}
           >
             <FontAwesomeIcon icon={faPrint} />
-            Imprimir
+            {facturacion ? "Imprimir cupón" : "Imprimir"}
           </button>
           <button
             className="mov-btn payment-receipt-actions__pdf"
@@ -248,7 +248,7 @@ export default function ModalComprobantePago({
             onClick={onExportPdf}
           >
             <FontAwesomeIcon icon={faFilePdf} />
-            PDF
+            {facturacion ? "PDF cupón" : "PDF"}
           </button>
         </div>
       </div>
