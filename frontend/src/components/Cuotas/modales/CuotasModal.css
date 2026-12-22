@@ -134,6 +134,16 @@
   }
 }
 
+/* En Meses a pagar, acercar el pie a la última fila de períodos. */
+.cuotas-modal--payment:has(#cuotas-payment-tab-periods-panel) {
+  height: auto;
+}
+
+.cuotas-modal--payment:has(#cuotas-payment-tab-periods-panel) > form,
+.cuotas-modal--payment .entity-modal__body:has(#cuotas-payment-tab-periods-panel) {
+  flex-basis: auto;
+}
+
 .cuotas-modal--payment .entity-modal__body {
   padding: 16px 20px 19px;
   background: linear-gradient(
