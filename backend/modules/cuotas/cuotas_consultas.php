@@ -559,11 +559,7 @@ abstract class CuotasConsultas extends CuotasSoporte
         $fiscalInscripcion = FiscalRepo::inscripcionesDisponibles($db);
         $historyFiscal = false;
         if ($fiscalInscripcion) {
-            $q = $db->prepare('SELECT 1 FROM fe_inscripcion_vinculos v
-                JOIN fe_comprobantes c ON c.id_comprobante=v.id_comprobante
-                WHERE v.id_socio=? AND c.entorno ' . ( $mock ? "= 'MOCK'" : "<> 'MOCK'") . ' LIMIT 1');
-            $q->execute([$partnerId]);
-            $historyFiscal = (bool)$q->fetchColumn();
+            $historyFiscal = FiscalConsultas::historialInscripcionVisible($db, $partnerId, $mock);
             if ($paymentRow !== null) {
                 $doc = FiscalRepo::inscripcionActiva($db,(int)$paymentRow['id_inscripcion']);
                 $paymentRow['facturacion'] = $doc && ($doc['entorno'] === 'MOCK') === $mock ? FiscalConsultas::resumen($doc,FiscalRepo::notaCreditoVigente($db,(int)$doc['id_comprobante'])) : null;

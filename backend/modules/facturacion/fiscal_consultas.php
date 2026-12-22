@@ -89,6 +89,17 @@ final class FiscalConsultas
         if ($invoiceIds === []) return [];
         $placeholders = implode(',', array_fill(0, count($invoiceIds), '?'));
         try {
+            // No archivar una inscripción si su cobro sigue activo o si la
+            // reversión no eliminó el registro económico de origen.
+            $inscripcionesSinPago = FiscalRepo::inscripcionesDisponibles($db)
+                ? " AND NOT EXISTS (
+                    SELECT 1 FROM fe_inscripcion_vinculos v
+                    WHERE v.id_comprobante IN (f.id_comprobante, n.id_comprobante)
+                      AND (v.id_inscripcion IS NOT NULL OR EXISTS (
+                          SELECT 1 FROM pagos_inscripcion pi WHERE pi.id_inscripcion = v.id_inscripcion_origen
+                      ))
+                )"
+                : '';
             $statement = $db->prepare(
             "SELECT f.id_comprobante
              FROM fe_comprobantes f
@@ -109,6 +120,7 @@ final class FiscalConsultas
                          SELECT 1 FROM pagos p WHERE p.id_pago = l.id_pago_origen
                      ))
                )
+               {$inscripcionesSinPago}
                AND (
                    SELECT e.evento FROM fe_eventos e
                    WHERE e.id_comprobante = f.id_comprobante
@@ -123,6 +135,29 @@ final class FiscalConsultas
             error_log('[facturacion] No se pudo consultar el archivo visual: ' . $error->getMessage());
             return [];
         }
+    }
+
+    /**
+     * El ojo de inscripción debe contar únicamente los comprobantes visibles.
+     * El historial fiscal archivado permanece íntegro en las tablas.
+     */
+    public static function historialInscripcionVisible(PDO $db, int $socioId, bool $mock = false): bool
+    {
+        if (!FiscalRepo::inscripcionesDisponibles($db)) return false;
+        $q = $db->prepare("SELECT DISTINCT CASE WHEN c.clase = 'NOTA_CREDITO'
+                THEN COALESCE(c.id_comprobante_asociado, c.id_comprobante)
+                ELSE c.id_comprobante END AS id_factura
+            FROM fe_inscripcion_vinculos v
+            JOIN fe_comprobantes c ON c.id_comprobante = v.id_comprobante
+            WHERE v.id_socio = ? AND c.entorno " . ($mock ? "= 'MOCK'" : "<> 'MOCK'"));
+        $q->execute([$socioId]);
+        $ids = array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN));
+        if ($ids === []) return false;
+        $archivos = self::archivosVisuales($db, $ids);
+        foreach ($ids as $id) {
+            if (!isset($archivos[$id])) return true;
+        }
+        return false;
     }
 
     private static function mensaje(array $row, array $rechazo): string
