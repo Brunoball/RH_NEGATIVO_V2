@@ -8,6 +8,7 @@ export const cuotasApi = {
   contextosPago: (params) => apiGet("cuotas_contextos_pago", params),
   registrarPago: (payload) => apiPost("cuotas_registrar_pago", payload),
   registrarInscripcion: (payload) => apiPost("cuotas_registrar_inscripcion", payload),
+  facturarInscripcion: (payload) => apiPost("cuotas_facturar_inscripcion", payload),
   condonarInscripcion: (payload) => apiPost("cuotas_condonar_inscripcion", payload),
   eliminarInscripcion: (idInscripcion) =>
     apiPost("cuotas_eliminar_inscripcion", { id_inscripcion: idInscripcion }),
@@ -20,6 +21,7 @@ export const cuotasApi = {
   // determina importes, receptor, tipo, punto de venta, numeración y CAE.
   estadoFacturacion: () => apiGet("facturacion_estado"),
   comprobantesFiscales: (params) => apiGet("facturacion_comprobantes", params),
+  revertirInscripcionFacturada: (payload) => apiPost("facturacion_revertir_inscripcion", payload),
   revertirPagoFacturado: (payload) => apiPost("facturacion_revertir_pago", payload),
   reintentarComprobante: (idComprobante, revision) =>
     apiPost("facturacion_reintentar", { id_comprobante: idComprobante, revision_rechazo: revision }),

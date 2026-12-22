@@ -20,6 +20,10 @@ final class FiscalRechazos
         $s = $query->fetch(PDO::FETCH_ASSOC);
         if (!$s || !($dni = FiscalPreparacion::dniValido($s['dni'])) || trim($s['nombre']) === ''
             || FiscalPreparacion::esRegistroE2E($s['nombre']) !== ($c['entorno'] === 'MOCK')) return null;
+        if (FiscalRepo::esInscripcion($c)) {
+            try { FiscalServicio::validarInscripcion($db,$c,$lock); }
+            catch (FiscalException) { return null; }
+        } else {
         $query = $db->prepare("SELECT COUNT(*) total,COUNT(p.id_pago) vigentes FROM fe_comprobante_lineas l
             LEFT JOIN pagos p ON p.id_pago=l.id_pago_origen AND p.estado='PAGADO' AND p.monto=l.importe
                 AND p.id_socio=l.id_socio AND p.anio_aplicado=l.anio AND p.id_periodo=l.id_periodo
@@ -28,6 +32,7 @@ final class FiscalRechazos
         $query->execute([$c['id_comprobante']]);
         [$total,$ok] = $query->fetch(PDO::FETCH_NUM);
         if (!$total || $total != $ok) return null;
+        }
         $datos = ['nombre'=>$s['nombre'], 'dni'=>$dni, 'domicilio'=>FiscalPreparacion::domicilio($s)];
         $datos['revision'] = hash('sha256',FiscalRepo::json([$c['entorno'],$c['id_comprobante'],$c['intentos'],$c['importe_total'],$datos]));
         return $datos;
@@ -50,6 +55,9 @@ final class FiscalRechazos
             }
             $snapshot = json_decode($c['snapshot'],true,512,JSON_THROW_ON_ERROR);
             FiscalServicio::validarSnapshot($c,$snapshot);
+            if (FiscalRepo::esInscripcion($c)) {
+                FiscalServicio::validarInscripcion($db,$c,true);
+            } else {
             $lines = FiscalRepo::lineas($db,$id,true);
             if (count($lines) !== count($snapshot['lineas'])) throw new FiscalException('Faltan cuotas originales.', 'LINEAS_INVALIDAS',409);
             foreach ($lines as $idx => $line) {
@@ -65,6 +73,7 @@ final class FiscalRechazos
             $restore = $db->prepare('UPDATE fe_comprobante_lineas SET id_pago=id_pago_origen WHERE id_comprobante=? AND id_pago IS NULL');
             $restore->execute([$id]);
             if ($restore->rowCount() !== count($lines)) throw new FiscalException('No se pudieron vincular todas las cuotas.', 'LINEAS_INVALIDAS',409);
+            }
             // El archivo es obligatorio y atómico con la reapertura. Sin él se revierte todo.
             $history = ['intento'=>$c['intentos'],'revision'=>$revision,'motivo'=>$c['ultimo_error']];
             foreach (['snapshot','solicitud','respuesta','errores','observaciones'] as $key) {

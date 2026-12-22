@@ -33,8 +33,10 @@ const DEFINITIVE_CODES = new Set([
   "FACTURACION_CONFIGURACION_INCOMPLETA", "FACTURACION_SIN_MIGRACION",
   "RECEPTOR_SIN_DOCUMENTO", "RECEPTOR_INEXISTENTE", "E2E_SCOPE_BLOCKED",
   "SOCIO_NO_ENCONTRADO", "SOCIO_INACTIVO", "CUOTA_NO_CORRESPONDE",
-  "CUOTA_YA_REGISTRADA", "MODALIDAD_NO_DISPONIBLE", "MONTO_INVALIDO",
+  "CUOTA_YA_REGISTRADA", "MODALIDAD_NO_DISPONIBLE", "INSCRIPCION_YA_REGISTRADA", "INSCRIPCION_YA_FACTURADA", "MONTO_INVALIDO",
   "MONTO_NO_CONFIGURADO", "CATEGORIA_INACTIVA", "PAGO_FAMILIAR_DESACTUALIZADO",
+  "INSCRIPCION_NO_FACTURABLE",
+  "INSCRIPCION_NO_ENCONTRADA", "MEDIO_PAGO_INSCRIPCION_INVALIDO", "MONTO_INSCRIPCION_INVALIDO",
 ]);
 
 export const isDefinitiveFiscalPaymentError = (error) =>
@@ -47,7 +49,8 @@ export const createIdempotencyTracker = ({ storage, storageKey } = {}) => {
     const saved = storageKey && JSON.parse(storage?.getItem(storageKey) || "null");
     if (saved && typeof saved.key === "string" &&
         /^[A-Za-z0-9_-]{16,80}$/.test(saved.key) &&
-        saved.payload?.facturar === true && typeof saved.multiple === "boolean") {
+        saved.payload?.facturar === true && typeof saved.multiple === "boolean" &&
+        [undefined, "cuota", "inscripcion_nueva", "inscripcion_existente"].includes(saved.kind)) {
       current = saved;
     }
   } catch { /* almacenamiento no disponible */ }
@@ -61,11 +64,11 @@ export const createIdempotencyTracker = ({ storage, storageKey } = {}) => {
   };
   return {
     pending: () => current,
-    begin(payload, multiple = false) {
+    begin(payload, multiple = false, kind = "cuota") {
       if (current) throw new Error("Hay un cobro fiscal sin confirmar. Recuperá primero esa operación.");
-      if (payload?.facturar !== true || typeof multiple !== "boolean") throw new Error("Intención fiscal inválida.");
+      if (payload?.facturar !== true || typeof multiple !== "boolean" || !["cuota", "inscripcion_nueva", "inscripcion_existente"].includes(kind)) throw new Error("Intención fiscal inválida.");
       // Copia serializada: nunca depende del formulario que el usuario edite después.
-      current = { key: newIdempotencyKey(), payload: JSON.parse(JSON.stringify(payload)), multiple };
+      current = { key: newIdempotencyKey(), payload: JSON.parse(JSON.stringify(payload)), multiple, kind };
       persist();
       return current;
     },
@@ -81,9 +84,9 @@ export const createIdempotencyTracker = ({ storage, storageKey } = {}) => {
 };
 
 // Una respuesta HTTP exitosa pero incompleta no confirma un cobro fiscal.
-export const validateFiscalPaymentResponse = (response) => {
+export const validateFiscalPaymentResponse = (response, kind = "cuota") => {
   if (response?.exito !== true || !Array.isArray(response.items) || !response.items.length ||
-      !response.comprobante || !Number(response.facturacion?.id_operacion) ||
+      (kind === "cuota" ? !response.comprobante : !Number(response.item?.id_inscripcion)) || !Number(response.facturacion?.id_operacion) ||
       !Array.isArray(response.facturacion?.comprobantes) || !response.facturacion.comprobantes.length ||
       !["AUTORIZADO", "PENDIENTE", "RECHAZADO", "PARCIAL"].includes(response.facturacion?.estado)) {
     throw new Error("El servidor no confirmó el resultado del cobro fiscal.");
@@ -96,6 +99,7 @@ export const validateFiscalPaymentResponse = (response) => {
 // todavía estaba siendo confirmada. Conservamos la clave en esos casos.
 const AMBIGUOUS_ON_RECOVERY = new Set([
   "CUOTA_YA_REGISTRADA", "MODALIDAD_NO_DISPONIBLE",
+  "INSCRIPCION_YA_REGISTRADA", "INSCRIPCION_YA_FACTURADA", "INSCRIPCION_NO_ENCONTRADA",
   "FACTURACION_NO_HABILITADA", "FACTURACION_DESHABILITADA",
   "FACTURACION_CONFIGURACION_INCOMPLETA", "FACTURACION_SIN_MIGRACION",
 ]);
@@ -103,7 +107,8 @@ const AMBIGUOUS_ON_RECOVERY = new Set([
 export const executeFiscalPayment = async ({ tracker, operation, send, recovering = false }) => {
   try {
     const response = validateFiscalPaymentResponse(
-      await send(tracker.request(operation), operation.multiple),
+      await send(tracker.request(operation), operation.multiple, operation.kind || "cuota"),
+      operation.kind || "cuota",
     );
     tracker.reset();
     return response;

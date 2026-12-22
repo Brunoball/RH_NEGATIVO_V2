@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faCalendarDays,
   faChevronDown,
   faIdCard,
+  faEye,
   faMoneyBillWave,
   faPlus,
   faTrashCan,
@@ -117,6 +118,7 @@ function PaymentYearChip({
 export default function ModalPagoCuota({
   paymentOpen,
   paymentMode,
+  preferRegistrationTab = false,
   tipo,
   paymentForm,
   entityLabel,
@@ -124,6 +126,8 @@ export default function ModalPagoCuota({
   submitPayment,
   submitRegistration,
   requestDeleteRegistration,
+  openRegistrationInvoices,
+  invoiceExistingRegistration,
   saving,
   selectedMonthIds,
   family,
@@ -161,12 +165,13 @@ export default function ModalPagoCuota({
   const [familyExpanded, setFamilyExpanded] = useState(false);
   const [extraPaymentYears, setExtraPaymentYears] = useState([]);
 
-  useEffect(() => {
-    setActivePaymentTab("periods");
+  // El tab correcto y su contenido deben estar listos antes del primer paint.
+  useLayoutEffect(() => {
+    setActivePaymentTab(preferRegistrationTab ? "registration" : "periods");
     setFamilyExpanded(false);
-  }, [paymentOpen, paymentForm.id_socio, paymentForm.anio]);
+  }, [paymentOpen, paymentForm.id_socio, paymentForm.anio, preferRegistrationTab]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (paymentOpen) setExtraPaymentYears([]);
   }, [paymentOpen]);
 
@@ -261,6 +266,12 @@ export default function ModalPagoCuota({
   const footerAmount = registrationTabActive
     ? registrationFooterAmount
     : paymentTotal;
+  // No mostrar primero un formulario parcial (sin contexto o checkbox fiscal)
+  // y reconstruir su pie después. Ambos GET pueden terminar en cualquier orden.
+  const paymentLoading =
+    (paymentMode === "single" && contextLoading) ||
+    !facturacion ||
+    Boolean(facturacion.consultando);
 
   return (
     <CrudModal
@@ -297,11 +308,13 @@ export default function ModalPagoCuota({
       onClose={closePayment}
       onSubmit={registrationTabActive ? submitRegistration : submitPayment}
       saving={saving}
-      loading={paymentMode === "single" && contextLoading}
+      loading={paymentLoading}
       loadingLabel="Cargando datos del pago..."
-      loadingText="Consultando los meses disponibles y la información del grupo familiar."
+      loadingText="Consultando los datos del cobro y el estado de facturación."
+      animateSize={false}
+      keepFooterWhileLoading
       submitLabel={
-        paymentMode === "multiple"
+        paymentLoading ? "Cargando..." : paymentMode === "multiple"
           ? `Registrar ${paymentForm.pagos.length} pagos`
           : registrationTabActive
             ? registrationPaid
@@ -315,10 +328,11 @@ export default function ModalPagoCuota({
       }
       submitDisabled={
         contextLoading ||
-        (!registrationTabActive && (!facturacion || facturacion.consultando || facturacion.errorConsulta)) ||
+        ((!registrationTabActive || (!registrationPaid && !condoningRegistration)) && (!facturacion || facturacion.consultando || facturacion.errorConsulta)) ||
         (registrationTabActive
           ? !registrationReady ||
             registrationPaid ||
+            (!condoningRegistration && facturar && !registrationContext?.facturacion_inscripcion_disponible) ||
             (!condoningRegistration && !(registrationAmount > 0)) ||
             !paymentForm.fecha_pago ||
             (!condoningRegistration && !registrationMediumSelected)
@@ -328,7 +342,14 @@ export default function ModalPagoCuota({
       }
       wide
       closeOnBackdrop={false}
-      footerStart={
+      footerStart={paymentLoading ? (
+        <div className="cuotas-payment-footer-total cuotas-payment-footer-placeholder" aria-hidden="true">
+          <span className="cuotas-payment-placeholder-label" />
+          <strong className="cuotas-payment-placeholder-amount" />
+          <small className="cuotas-payment-placeholder-detail" />
+          <div className="cuotas-payment-placeholder-option" />
+        </div>
+      ) : (
         <div className="cuotas-payment-footer-total">
           <span>
             {registrationTabActive && registrationPaid
@@ -347,8 +368,10 @@ export default function ModalPagoCuota({
                   ? "Contado anual seleccionado"
                   : `${selectedMonthIds.length} ${selectedMonthIds.length === 1 ? "período seleccionado" : "períodos seleccionados"}`}
           </small>
-          {!registrationTabActive ? (
+          {(!registrationTabActive || (!registrationPaid && !condoningRegistration)) ? (
             <>
+            {registrationTabActive && !registrationContext?.facturacion_inscripcion_disponible
+              ? <small className="cuotas-payment-fiscal-warning">Falta habilitar la migración fiscal de inscripciones.</small> : null}
             <label
               className={`cuotas-invoice-option ${facturacion?.disponible ? "" : "is-disabled"}`}
               title={facturacion?.disponible ? "Emitir Factura C al registrar el pago" : facturacion?.motivo || "Facturación no disponible"}
@@ -372,7 +395,7 @@ export default function ModalPagoCuota({
             </>
           ) : null}
         </div>
-      }
+      )}
       modalClassName={`cuotas-payment-modal cuotas-modal--payment ${paymentMode === "multiple" ? "cuotas-modal--batch" : ""}`.trim()}
     >
       {paymentMode === "single" ? (
@@ -578,6 +601,14 @@ export default function ModalPagoCuota({
             >
               {registrationPaid ? (
                 <div className="cuotas-registration-paid">
+                  {registrationContext?.historial_fiscal ? (
+                    <button type="button" className="cuotas-registration-paid__eye"
+                      title="Ver comprobantes fiscales de la inscripción"
+                      aria-label="Ver comprobantes fiscales de la inscripción" onClick={openRegistrationInvoices}
+                      disabled={saving || contextLoading}>
+                      <FontAwesomeIcon icon={faEye} />
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="cuotas-registration-paid__delete"
@@ -603,6 +634,15 @@ export default function ModalPagoCuota({
                           ? ` · ${registrationPayment.medio_pago}`
                           : " · medio no informado"}
                     </small>
+                    {registrationPayment?.facturacion ? (
+                      <small>Facturación: {registrationPayment.facturacion.estado_fiscal_label}{registrationPayment.facturacion.nota_credito ? ` · Nota de Crédito: ${registrationPayment.facturacion.nota_credito.estado_fiscal_label}` : ""}</small>
+                    ) : null}
+                    {!registrationCondoned && !registrationPayment?.facturacion && registrationContext?.facturacion_inscripcion_disponible && facturacion?.disponible ? (
+                      <button type="button" className="mov-btn mov-btn--ghost"
+                        onClick={invoiceExistingRegistration} disabled={saving || contextLoading}>
+                        Facturar inscripción existente
+                      </button>
+                    ) : null}
                     {registrationCondoned && registrationPayment?.motivo_condonacion ? (
                       <small>Motivo: {registrationPayment.motivo_condonacion}</small>
                     ) : null}
@@ -619,6 +659,12 @@ export default function ModalPagoCuota({
                         <div className="cuotas-registration-card__eyebrow">
                           <span>Inscripción</span>
                           <em>Pago único</em>
+                          {registrationContext?.historial_fiscal ? (
+                            <button type="button" className="mov-iconBtn" aria-label="Ver comprobantes fiscales de la inscripción"
+                              title="Ver historial fiscal de inscripción" onClick={openRegistrationInvoices}>
+                              <FontAwesomeIcon icon={faEye}/>
+                            </button>
+                          ) : null}
                         </div>
                         <strong>{condoningRegistration ? "Condonar inscripción de ingreso" : "Registrar pago de ingreso"}</strong>
                         <small>Este cobro se realiza una sola vez por socio.</small>

@@ -41,6 +41,7 @@ final class FiscalConsultas
             'id_comprobante' => (int)$row['id_comprobante'],
             'id_operacion' => (int)$row['id_operacion'],
             'clase' => (string)$row['clase'],
+            'origen_pago' => FiscalRepo::esInscripcion($row) ? 'INSCRIPCION' : 'CUOTA',
             'tipo' => $isCredit ? 'Nota de Crédito C' : 'Factura C',
             'cbte_tipo' => (int)$row['cbte_tipo'],
             'punto_venta' => (int)$row['punto_venta'],
@@ -193,15 +194,21 @@ final class FiscalConsultas
      * Comprobantes vinculados a un pago activo o al historial de un período.
      * @return array<int,array<string,mixed>>
      */
-    public static function comprobantesRelacionados(PDO $db, ?int $paymentId, ?int $socioId, ?int $year, ?int $periodId): array
+    public static function comprobantesRelacionados(PDO $db, ?int $paymentId, ?int $socioId, ?int $year, ?int $periodId, bool $inscripciones = false): array
     {
         $ids = [];
-        if ($paymentId !== null) {
+        if ($inscripciones) {
+            if ($socioId === null || !FiscalRepo::inscripcionesDisponibles($db)) return [];
+            $q = $db->prepare('SELECT id_comprobante FROM fe_inscripcion_vinculos WHERE id_socio=?');
+            $q->execute([$socioId]);
+            $ids = array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
+        }
+        if (!$inscripciones && $paymentId !== null) {
             $statement = $db->prepare('SELECT DISTINCT id_comprobante FROM fe_comprobante_lineas WHERE id_pago = ? OR id_pago_origen = ?');
             $statement->execute([$paymentId, $paymentId]);
             $ids = array_map('intval', $statement->fetchAll(PDO::FETCH_COLUMN));
         }
-        if ($socioId !== null && $year !== null && $periodId !== null) {
+        if (!$inscripciones && $socioId !== null && $year !== null && $periodId !== null) {
             $statement = $db->prepare(
                 'SELECT DISTINCT id_comprobante FROM fe_comprobante_lineas WHERE id_socio = ? AND anio = ? AND id_periodo IN (?, 7)'
             );
@@ -262,6 +269,17 @@ final class FiscalConsultas
                 'descripcion' => (string)$line['descripcion'],
                 'importe' => number_format((float)$line['importe'], 2, '.', ''),
             ], FiscalRepo::lineas($db, (int)$factura['id_comprobante']));
+            if (FiscalRepo::esInscripcion($factura)) {
+                $link = FiscalRepo::vinculoInscripcion($db,(int)$factura['id_comprobante']);
+                $summary['origen_pago'] = 'INSCRIPCION';
+                if ($link) $summary['lineas'] = [[
+                    'id_inscripcion'=>(int)$link['id_inscripcion_origen'],
+                    'id_inscripcion_activa'=>$link['id_inscripcion'] === null ? null : (int)$link['id_inscripcion'],
+                    'vinculo_activo'=>$link['id_inscripcion'] !== null,
+                    'descripcion'=>'Inscripción de socio',
+                    'importe'=>number_format((float)$link['importe'],2,'.',''),
+                ]];
+            }
             $result[] = $summary;
         }
         return $result;

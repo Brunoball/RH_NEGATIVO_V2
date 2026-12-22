@@ -53,14 +53,17 @@ final class FiscalCobro
     /**
      * @param callable(array $hooks): array $registrarPagos Ejecuta el flujo económico existente.
      */
-    public static function registrar(array $auth, array $body, callable $registrarPagos): array
+    public static function registrar(array $auth, array $body, callable $registrarPagos, string $origenPago = "CUOTA"): array
     {
         FiscalContexto::cargarEscenarioDesdeSolicitud();
         $db = $auth['db'];
         FiscalRepo::requerirTablas($db);
 
         $key = self::claveIdempotencia($body['idempotency_key'] ?? null);
-        $hash = self::hashSolicitud($body);
+        if ($origenPago !== 'CUOTA') FiscalRepo::requerirInscripciones($db);
+        $datos = $body;
+        unset($datos['idempotency_key'], $datos['action']);
+        $hash = self::hashSolicitud($origenPago === 'CUOTA' ? $body : ['origen_pago'=>$origenPago,'datos'=>$datos]);
         $userId = isset($auth['id_usuario']) ? (int)$auth['id_usuario'] : null;
 
         // Recuperar una operación confirmada no depende de que la emisión
@@ -91,10 +94,12 @@ final class FiscalCobro
                         throw $error;
                     }
                 },
-                'despues' => static function (PDO $db, array $lines, array $response) use (&$operationId, &$comprobantes, $entorno, $userId): void {
+                'despues' => static function (PDO $db, array $lines, array $response) use (&$operationId, &$comprobantes, $entorno, $userId, $origenPago): void {
                     if (!$db->inTransaction()) throw new LogicException('Cobro fuera de transacción.');
                     FiscalRepo::guardarRespuestaOperacion($db, (int)$operationId, $response);
-                    $comprobantes = FiscalPreparacion::prepararCobro($db, (int)$operationId, $entorno, $lines, $userId);
+                    $comprobantes = $origenPago === 'CUOTA'
+                        ? FiscalPreparacion::prepararCobro($db, (int)$operationId, $entorno, $lines, $userId)
+                        : FiscalPreparacion::prepararInscripcion($db, (int)$operationId, $entorno, $lines[0], $userId);
                 },
             ]);
         } catch (FiscalOperacionDuplicada) {
@@ -108,7 +113,8 @@ final class FiscalCobro
             audit_change($db, $auth, 'facturacion', 'INSERT', 'fe_operaciones', (int)$operationId, 'Cobro con facturación registrado.', null, [
                 'entorno' => $entorno,
                 'comprobantes' => $comprobantes,
-                'pagos' => array_map(static fn(array $item): int => (int)$item['id_pago'], $result['items'] ?? []),
+                'pagos' => $origenPago === 'CUOTA' ? array_map(static fn(array $item): int => (int)$item['id_pago'], $result['items'] ?? []) : [],
+                'inscripciones' => $origenPago !== 'CUOTA' ? [(int)$result['item']['id_inscripcion']] : [],
                 'socios' => array_values(array_unique(array_map(static fn(array $item): string => (string)$item['socio'], $result['items'] ?? []))),
             ]);
         } catch (Throwable $error) {
@@ -165,20 +171,22 @@ final class FiscalCobro
  */
 final class FiscalReversion
 {
-    public static function revertir(array $auth, array $body): array
+    public static function revertir(array $auth, array $body, bool $inscripcion = false): array
     {
         FiscalContexto::cargarEscenarioDesdeSolicitud();
         $db = $auth['db'];
         FiscalRepo::requerirTablas($db);
 
-        $paymentId = filter_var($body['id_pago'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($inscripcion) FiscalRepo::requerirInscripciones($db);
+        $campo = $inscripcion ? 'id_inscripcion' : 'id_pago';
+        $paymentId = filter_var($body[$campo] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         if ($paymentId === false) throw new FiscalException('El identificador del pago no es válido.', 'VALIDATION_ERROR', 422);
         $motivo = clean_text($body['motivo'] ?? '', 500);
         if (mb_strlen($motivo) < 5) {
             throw new FiscalException('Indicá el motivo de la reversión (mínimo 5 caracteres).', 'MOTIVO_REQUERIDO', 422);
         }
         $key = FiscalCobro::claveIdempotencia($body['idempotency_key'] ?? null);
-        $hash = FiscalCobro::hashSolicitud(['id_pago' => $paymentId, 'motivo' => $motivo]);
+        $hash = FiscalCobro::hashSolicitud([$campo => $paymentId, 'motivo' => $motivo]);
         $userId = isset($auth['id_usuario']) ? (int)$auth['id_usuario'] : null;
 
         $existingOperation = FiscalRepo::operacionPorClave($db, $key);
@@ -194,12 +202,24 @@ final class FiscalReversion
             return self::resultado($db, (int)$rows[0]['id_comprobante'], true);
         }
 
-        $line = FiscalRepo::lineaActivaPorPago($db, (int)$paymentId);
+        $line = $inscripcion ? FiscalRepo::inscripcionActiva($db, (int)$paymentId) : FiscalRepo::lineaActivaPorPago($db, (int)$paymentId);
+        if ($line === null && $inscripcion) {
+            $q = $db->prepare("SELECT n.id_comprobante, n.entorno FROM fe_inscripcion_vinculos v
+                JOIN fe_comprobantes f ON f.id_comprobante=v.id_comprobante
+                JOIN fe_comprobantes n ON n.nc_activa_para=f.id_comprobante
+                WHERE v.id_inscripcion_origen=? AND n.estado_fiscal='AUTORIZADO'
+                AND n.estado_reversion='COMPLETADA' LIMIT 1");
+            $q->execute([$paymentId]);
+            $previous = $q->fetch(PDO::FETCH_ASSOC);
+            if ($previous && FiscalContexto::esSolicitudE2E($auth) === ($previous['entorno'] === 'MOCK')) {
+                return self::resultado($db,(int)$previous['id_comprobante'],true);
+            }
+        }
         if ($line === null) {
             throw new FiscalException('El pago no tiene una factura activa. Usá la eliminación habitual.', 'PAGO_SIN_FACTURA', 409);
         }
         $factura = FiscalRepo::comprobante($db, (int)$line['id_comprobante']);
-        if ($factura === null || $factura['clase'] !== 'FACTURA') {
+        if ($factura === null || $factura['clase'] !== 'FACTURA' || FiscalRepo::esInscripcion($factura) !== $inscripcion) {
             throw new FiscalException('No se encontró la factura del pago.', 'COMPROBANTE_NO_ENCONTRADO', 404);
         }
         if (FiscalContexto::esSolicitudE2E($auth) !== ($factura['entorno'] === 'MOCK')) {
@@ -228,7 +248,7 @@ final class FiscalReversion
         }
 
         try {
-            $ncId = transaction($db, static function () use ($db, $factura, $key, $hash, $motivo, $userId): int {
+            $ncId = transaction($db, static function () use ($db, $factura, $key, $hash, $motivo, $userId, $inscripcion): int {
                 $locked = FiscalRepo::comprobante($db, (int)$factura['id_comprobante'], true);
                 if ($locked['estado_fiscal'] !== 'AUTORIZADO') {
                     throw new FiscalException('La factura cambió de estado. Actualizá la pantalla.', 'FACTURACION_EN_CURSO', 409);
@@ -236,6 +256,9 @@ final class FiscalReversion
                 if (FiscalRepo::notaCreditoVigente($db, (int)$locked['id_comprobante']) !== null) {
                     throw new FiscalOperacionDuplicada();
                 }
+                if ($inscripcion) {
+                    FiscalServicio::validarInscripcion($db, $locked, true);
+                } else {
                 $lines = FiscalRepo::lineas($db, (int)$locked['id_comprobante'], true);
                 $active = array_values(array_filter($lines, static fn(array $l): bool => $l['id_pago'] !== null));
                 if ($active === [] || count($active) !== count($lines)) {
@@ -269,6 +292,7 @@ final class FiscalReversion
                             409
                         );
                     }
+                }
                 }
                 try {
                     $operationId = FiscalRepo::crearOperacion($db, 'REVERSION', $key, $hash, (string)$locked['entorno'], $userId);
@@ -315,7 +339,7 @@ final class FiscalReversion
         }
         $complete = $nc['estado_fiscal'] === 'AUTORIZADO' && $nc['estado_reversion'] === 'COMPLETADA';
         if ($complete) {
-            $message = 'Nota de Crédito C autorizada. El pago fue revertido y los períodos volvieron a figurar como deuda.';
+            $message = FiscalRepo::esInscripcion($factura) ? 'Nota de Crédito C autorizada. La inscripción volvió a quedar pendiente.' : 'Nota de Crédito C autorizada. El pago fue revertido y los períodos volvieron a figurar como deuda.';
         } elseif ($nc['estado_fiscal'] === 'AUTORIZADO') {
             $message = 'Nota de Crédito C autorizada. La reversión del pago quedó pendiente y se completará automáticamente.';
         } else {

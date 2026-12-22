@@ -21,7 +21,7 @@ abstract class CuotasRegistros extends CuotasConsultas
         return self::guardarObjetivos($auth, $targets, $date, $medium, false, null, $fiscalHooks);
     }
 
-    protected static function registrarInscripcionDatos(array $auth, array $body, bool $condoned = false): array
+    protected static function registrarInscripcionDatos(array $auth, array $body, bool $condoned = false, ?array $fiscalHooks = null): array
     {
         $db = $auth['db'];
         self::validarEsquema($db);
@@ -69,7 +69,8 @@ abstract class CuotasRegistros extends CuotasConsultas
             $medium,
             $amount,
             $condoned,
-            $reason
+            $reason,
+            $fiscalHooks
         ): array {
             // Bloquear la fila del socio serializa dos intentos simultáneos de
             // inscripción aun en bases históricas que no tengan UNIQUE por socio.
@@ -91,6 +92,8 @@ abstract class CuotasRegistros extends CuotasConsultas
             if (!(bool)$partner['vigente']) {
                 api_error('No se puede registrar la inscripción a un socio dado de baja.', 'SOCIO_INACTIVO', 409);
             }
+
+            if ($fiscalHooks) ($fiscalHooks['antes'])($db, [$partnerId]);
 
             $existing = $db->prepare(
                 'SELECT id_inscripcion, monto, fecha_pago
@@ -159,7 +162,40 @@ abstract class CuotasRegistros extends CuotasConsultas
                 $item
             );
 
+            if ($fiscalHooks) {
+                ($fiscalHooks['despues'])($db, [$item], ['item'=>$item,'items'=>[$item]]);
+            }
             return $item;
+        });
+    }
+
+    /** Factura una inscripción existente sin insertar ni modificar ningún pago. */
+    protected static function facturarInscripcionExistenteDatos(array $auth,array $body,array $hooks): array
+    {
+        $db = $auth['db'];
+        $id = positive_id($body['id_inscripcion'] ?? null,'inscripción');
+        if (($body['confirmar_sin_factura_externa'] ?? false) !== true) {
+            throw new FiscalException('Confirmá que no se emitió una factura por otro medio.','VALIDATION_ERROR',422);
+        }
+        return transaction($db,static function () use ($db,$id,$hooks): array {
+            $q = $db->prepare('SELECT p.*,s.nombre AS socio,s.dni AS documento,mp.nombre AS medio_pago
+                FROM pagos_inscripcion p JOIN socios s ON s.id_socio=p.id_socio
+                LEFT JOIN medios_pago mp ON mp.id_medio_pago=p.id_medio_pago
+                WHERE p.id_inscripcion=? FOR UPDATE');
+            $q->execute([$id]);
+            $item = $q->fetch(PDO::FETCH_ASSOC);
+            if (!$item) throw new FiscalException('Inscripción no encontrada.','INSCRIPCION_NO_ENCONTRADA',404);
+            ($hooks['antes'])($db,[(int)$item['id_socio']]);
+            if (self::socioEliminado($db,(int)$item['id_socio'])
+                || $item['estado'] !== 'PAGADO' || (int)$item['monto'] <= 0 || !(int)$item['id_medio_pago']) {
+                throw new FiscalException('La inscripción no permite emitir factura.','INSCRIPCION_NO_FACTURABLE',409);
+            }
+            if (FiscalRepo::inscripcionActiva($db,$id,true)) {
+                throw new FiscalException('La inscripción ya tiene una operación fiscal. Abrí el historial.','INSCRIPCION_YA_FACTURADA',409);
+            }
+            $res = ['item'=>$item,'items'=>[$item]];
+            ($hooks['despues'])($db,[$item],$res);
+            return $res;
         });
     }
 
@@ -204,6 +240,29 @@ abstract class CuotasRegistros extends CuotasConsultas
                     'MOVIMIENTO_HISTORICO_PROTEGIDO',
                     409
                 );
+            }
+
+            // Ni el endpoint antiguo ni un frontend desactualizado pueden borrar
+            // un pago con intención fiscal. El FK es una segunda defensa.
+            $fiscal = FiscalRepo::inscripcionActiva($db,$registrationId,true);
+            if ($fiscal) {
+                $resp = json_decode((string)$fiscal['respuesta'], true);
+                $rejected = FiscalRepo::esInscripcion($fiscal)
+                    && $fiscal['clase'] === 'FACTURA' && $fiscal['estado_fiscal'] === 'RECHAZADO'
+                    && $fiscal['resultado'] === 'R' && $fiscal['numero'] === null && $fiscal['cae'] === null
+                    && $fiscal['storage_key'] === null && $fiscal['estado_documental'] === 'NO_APLICA'
+                    && ($resp['det_resultado'] ?? '') === 'R' && ($resp['cab_resultado'] ?? '') === 'R'
+                    && empty($resp['det_cae'])
+                    && FiscalContexto::esSolicitudE2E($auth) === ($fiscal['entorno'] === 'MOCK');
+                if (!$rejected) {
+                    api_error('La inscripción tiene una operación fiscal. Usá su Nota de Crédito o resolvé el estado fiscal.','INSCRIPCION_FACTURADA',409);
+                }
+                // Rechazo explícito sin CAE: no existe comprobante autorizado que acreditar.
+                $unlink = $db->prepare('UPDATE fe_inscripcion_vinculos SET id_inscripcion=NULL WHERE id_comprobante=? AND id_inscripcion=?');
+                $unlink->execute([$fiscal['id_comprobante'],$registrationId]);
+                if ($unlink->rowCount() !== 1) throw new RuntimeException('No se pudo liberar el vínculo rechazado.');
+                FiscalRepo::evento($db,(int)$fiscal['id_comprobante'],'INSCRIPCION_RECHAZADA_ELIMINADA','RECHAZADO','RECHAZADO',
+                    ['id_inscripcion'=>$registrationId],'WEB',$auth['id_usuario'] ?? null);
             }
 
             $delete = $db->prepare(

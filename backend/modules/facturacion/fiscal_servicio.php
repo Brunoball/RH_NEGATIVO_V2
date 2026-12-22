@@ -382,6 +382,11 @@ final class FiscalServicio
             }
         }
         self::validarSnapshot($c, json_decode((string)$c['snapshot'], true, 512, JSON_THROW_ON_ERROR));
+        if (FiscalRepo::esInscripcion($c)) {
+            $facturaInscripcion = $c['clase'] === 'NOTA_CREDITO' ? $original : $c;
+            self::validarInscripcion($this->db, $facturaInscripcion, false);
+            if ($c['clase'] === 'NOTA_CREDITO') self::validarVinculoNCInscripcion($this->db,$facturaInscripcion,$c);
+        }
         $detail = FiscalPreparacion::detalleSolicitud($c, $numero, $fecha);
         return [$client, $numero, $fecha, $detail];
     }
@@ -691,6 +696,51 @@ final class FiscalServicio
         }
     }
 
+    /** Valida que la inscripción sigue siendo exactamente el cobro original. */
+    public static function validarInscripcion(PDO $db, array $factura, bool $lock): array
+    {
+        $link = FiscalRepo::vinculoInscripcion($db, (int)$factura['id_comprobante'], $lock);
+        $snapshot = json_decode((string)$factura['snapshot'],true,512,JSON_THROW_ON_ERROR);
+        if (!FiscalRepo::esInscripcion($factura) || !$link || $link['id_inscripcion'] === null
+            || (int)$link['id_inscripcion'] !== (int)$link['id_inscripcion_origen']
+            || (int)$link['id_socio'] !== (int)$factura['id_socio_receptor']
+            || (string)$link['importe'] !== (string)$factura['importe_total']
+            || count($snapshot['lineas'] ?? []) !== 1
+            || (int)($snapshot['lineas'][0]['id_inscripcion'] ?? 0) !== (int)$link['id_inscripcion']
+            || (string)($snapshot['fecha_pago'] ?? '') !== (string)$link['fecha_pago']
+            || (int)($snapshot['id_medio_pago'] ?? 0) !== (int)$link['id_medio_pago']
+            || FiscalRepo::lineas($db,(int)$factura['id_comprobante']) !== []) {
+            throw new FiscalException('Vínculo fiscal de inscripción inconsistente.', 'REVERSION_INCONSISTENTE', 409);
+        }
+        $q = $db->prepare("SELECT p.*, s.nombre AS socio, s.dni, mp.nombre AS medio_pago
+            FROM pagos_inscripcion p JOIN socios s ON s.id_socio=p.id_socio
+            LEFT JOIN medios_pago mp ON mp.id_medio_pago=p.id_medio_pago
+            WHERE p.id_inscripcion=? AND p.id_socio=? AND p.monto=? AND p.fecha_pago=?
+            AND p.id_medio_pago=? AND p.estado='PAGADO'" . ($lock ? ' FOR UPDATE' : ''));
+        $q->execute([$link['id_inscripcion'],$link['id_socio'],$link['importe'],$link['fecha_pago'],$link['id_medio_pago']]);
+        $p = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$p) throw new FiscalException('El cobro de inscripción original no está disponible.', 'REVERSION_INCONSISTENTE',409);
+        // No se puede revertir el histórico económico de socios eliminados.
+        if ($lock) {
+            $q = $db->prepare('SELECT 1 FROM socios_eliminados WHERE id_socio=?');
+            $q->execute([$p['id_socio']]);
+            if ($q->fetchColumn()) throw new FiscalException('Inscripción histórica protegida.', 'MOVIMIENTO_HISTORICO_PROTEGIDO',409);
+        }
+        return $p;
+    }
+
+    private static function validarVinculoNCInscripcion(PDO $db,array $factura,array $nc): void
+    {
+        $f = FiscalRepo::vinculoInscripcion($db,(int)$factura['id_comprobante']);
+        $n = FiscalRepo::vinculoInscripcion($db,(int)$nc['id_comprobante']);
+        if (!$f || !$n || $n['id_inscripcion'] !== null || !FiscalRepo::esInscripcion($nc)) {
+            throw new FiscalException('La nota de crédito no conserva el vínculo de inscripción.', 'NC_ASOCIACION',409);
+        }
+        foreach (['id_inscripcion_origen','id_socio','importe','fecha_pago','id_medio_pago'] as $field) {
+            if ((string)$f[$field] !== (string)$n[$field]) throw new FiscalException('Vínculo de nota de crédito inconsistente.', 'NC_ASOCIACION',409);
+        }
+    }
+
     public static function validarPagos(PDO $db, array $factura, array $lines): void
     {
         $query = $db->prepare("SELECT id_pago FROM pagos WHERE id_pago = ? AND id_socio = ?
@@ -719,6 +769,7 @@ final class FiscalServicio
         $id = (int)$nc['id_comprobante'];
         $facturaId = (int)$nc['id_comprobante_asociado'];
         $deleted = [];
+        $deletedInscripcion = null;
         try {
             FiscalContexto::fallaSimulada((string)$nc['entorno'], 'FALLA_REVERSION');
             $this->db->beginTransaction();
@@ -727,9 +778,21 @@ final class FiscalServicio
             if ($current['bloqueo_token'] !== $token || $current['estado_reversion'] !== 'PENDIENTE'
                 || $current['estado_fiscal'] !== 'AUTORIZADO' || $factura['estado_fiscal'] !== 'AUTORIZADO'
                 || $current['importe_total'] !== $factura['importe_total'] || $current['entorno'] !== $factura['entorno']
-                || $current['cuit_emisor'] !== $factura['cuit_emisor'] || $current['doc_nro'] !== $factura['doc_nro']) {
+                || $current['cuit_emisor'] !== $factura['cuit_emisor'] || $current['doc_nro'] !== $factura['doc_nro']
+                || FiscalRepo::esInscripcion($factura) !== FiscalRepo::esInscripcion($current)) {
                 throw new FiscalException('Reversión incompatible.', 'REVERSION_INCONSISTENTE', 409);
             }
+            if (FiscalRepo::esInscripcion($factura)) {
+                self::validarVinculoNCInscripcion($this->db,$factura,$current);
+                $p = self::validarInscripcion($this->db,$factura,true);
+                $unlink = $this->db->prepare('UPDATE fe_inscripcion_vinculos SET id_inscripcion=NULL WHERE id_comprobante=? AND id_inscripcion=?');
+                $unlink->execute([$facturaId,$p['id_inscripcion']]);
+                if ($unlink->rowCount() !== 1) throw new RuntimeException('Vínculo de inscripción no liberado.');
+                $delete = $this->db->prepare('DELETE FROM pagos_inscripcion WHERE id_inscripcion=?');
+                $delete->execute([$p['id_inscripcion']]);
+                if ($delete->rowCount() !== 1) throw new RuntimeException('Reversión de inscripción incompleta.');
+                $deletedInscripcion = $p;
+            } else {
             $lines = FiscalRepo::lineas($this->db, $facturaId, true);
             self::validarPagos($this->db, $factura, $lines);
             $select = $this->db->prepare(
@@ -756,6 +819,7 @@ final class FiscalServicio
                     $deleted[] = $payment;
                 }
             }
+            }
             $this->db->prepare(
                 "UPDATE fe_comprobantes SET estado_reversion = 'COMPLETADA' WHERE id_comprobante = ? AND bloqueo_token = ?"
             )->execute([$id, $token]);
@@ -773,8 +837,16 @@ final class FiscalServicio
 
         FiscalRepo::evento($this->db, $id, 'REVERSION_COMPLETADA', 'AUTORIZADO', 'AUTORIZADO', [
             'factura' => $facturaId, 'pagos' => array_map(static fn(array $p): int => (int)$p['id_pago'], $deleted),
+            'id_inscripcion' => $deletedInscripcion['id_inscripcion'] ?? null,
         ], $this->origen, $this->userId);
         $auth = $this->auth ?? ['id_usuario' => $this->userId];
+        if ($deletedInscripcion) {
+            try {
+                audit_change($this->db,$auth,'cuotas','ELIMINAR','pagos_inscripcion',(int)$deletedInscripcion['id_inscripcion'],
+                    'Inscripción revertida mediante Nota de Crédito C.',
+                    $deletedInscripcion + ['nota_credito'=>$id,'factura'=>$facturaId,'motivo'=>$nc['motivo']],null);
+            } catch (Throwable $error) { error_log('[facturacion] auditoría inscripción: '.$error->getMessage()); }
+        }
         foreach ($deleted as $payment) {
             try {
                 audit_change($this->db, $auth, 'cuotas', 'ELIMINAR', 'pagos', (int)$payment['id_pago'], 'Pago revertido mediante Nota de Crédito C.', [

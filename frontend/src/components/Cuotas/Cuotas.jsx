@@ -594,7 +594,6 @@ const CuotasTableRows = React.memo(function CuotasTableRows({
   writable,
   tipo,
   debtRowClass,
-  showArchivedFiscal,
   actionsRef,
 }) {
   return items.map((item) => {
@@ -693,7 +692,7 @@ const CuotasTableRows = React.memo(function CuotasTableRows({
         {!multiMode ? (
           <div className="mov-gridCell mov-gridCell--actions">
             <div className="mov-actionsInline">
-              {(isResolved && item.facturacion) || item.historial_fiscal || (showArchivedFiscal && item.historial_fiscal_archivado) ? (
+              {(isResolved && item.facturacion) || item.historial_fiscal ? (
                 <button
                   type="button"
                   className={`mov-iconBtn cuotas-invoice-btn ${
@@ -802,7 +801,8 @@ export default function Cuotas() {
   const [facturacionInfo, setFacturacionInfo] = useState(null);
   const [facturar, setFacturar] = useState(false);
   const [invoiceTarget, setInvoiceTarget] = useState(null);
-  const [showArchivedFiscal, setShowArchivedFiscal] = useState(false);
+  const [returnToRegistration, setReturnToRegistration] = useState(false);
+  const [preferRegistrationTab, setPreferRegistrationTab] = useState(false);
   const [reversalInfo, setReversalInfo] = useState(null);
   const paymentBusy = useRef(false);
   const reversalBusy = useRef(false);
@@ -855,8 +855,9 @@ export default function Cuotas() {
         if (typeof response?.facturacion?.disponible !== "boolean") {
           throw new Error("El servidor no informó el estado fiscal.");
         }
-        setFacturacionInfo(response.facturacion);
+        // El checkbox se inicializa antes de liberar el estado de carga.
         setFacturar(response.facturacion.disponible);
+        setFacturacionInfo(response.facturacion);
       })
       .catch((error) => {
         if (active) setFacturacionInfo({
@@ -889,7 +890,10 @@ export default function Cuotas() {
         tracker: paymentIdempotency,
         operation,
         recovering,
-        send: (payload, multiple) => multiple ? cuotasApi.registrarPagos(payload) : cuotasApi.registrarPago(payload),
+        send: (payload, multiple, kind) =>
+          kind === "inscripcion_nueva" ? cuotasApi.registrarInscripcion(payload)
+            : kind === "inscripcion_existente" ? cuotasApi.facturarInscripcion(payload)
+            : multiple ? cuotasApi.registrarPagos(payload) : cuotasApi.registrarPago(payload),
       });
       setPendingFiscal(null);
       return response;
@@ -1340,6 +1344,7 @@ export default function Cuotas() {
   };
 
   const closePayment = () => {
+    setPreferRegistrationTab(false);
     if (saving) return;
     contextRequestId.current += 1;
     setContextLoading(false);
@@ -1471,6 +1476,7 @@ export default function Cuotas() {
   };
 
   const openPayment = (row = null) => {
+    setPreferRegistrationTab(false);
     if (!ensureNoPendingFiscal()) return;
     setFeedback(null);
     setPaymentMode("single");
@@ -1988,8 +1994,54 @@ export default function Cuotas() {
     }));
   };
 
+  const openRegistrationInvoices = (item = null) => {
+    const id = Number(item?.id_socio || paymentForm.id_socio);
+    if (!id) return;
+    setReturnToRegistration(paymentOpen && !item);
+    if (paymentOpen && !item) setPaymentOpen(false);
+    setInvoiceTarget({
+      inscripcion: true, id_socio: id,
+      denominacion: item?.socio || selectedPartner?.denominacion || registrationContext?.socio || `Socio ${id}`,
+      periodo: "Inscripción",
+    });
+  };
+
+  const refreshRegistration = async () => {
+    if (!paymentForm.id_socio) return;
+    await loadPaymentPeriods(paymentForm.id_socio, paymentForm.anio, paymentForm.fecha_pago, {
+      selectedMonths: paymentForm.meses, activeMonth: paymentForm.mes, defaultFamily: false,
+    });
+  };
+
+  const invoiceExistingRegistration = async () => {
+    if (!ensureNoPendingFiscal() || paymentBusy.current || saving) return;
+    const item = registrationContext?.pago;
+    if (!item?.id_inscripcion || item.estado !== "PAGADO" || item.facturacion) return;
+    if (!facturacionInfo?.disponible || !registrationContext?.facturacion_inscripcion_disponible) return;
+    if (!window.confirm(`Emitir Factura C por ${money(item.monto)} de la inscripción ya pagada. Confirmá que no se emitió por otro medio. No se volverá a cobrar.`)) return;
+    paymentBusy.current = true;
+    setSaving(true);
+    setFeedback({ type: "cargando", message: "Generando factura de inscripción…" });
+    try {
+      const operation = paymentIdempotency.begin({ id_inscripcion: Number(item.id_inscripcion),
+        confirmar_sin_factura_externa: true, facturar: true }, false, "inscripcion_existente");
+      const response = await sendFiscalOperation(operation);
+      setFeedback({ type: response.facturacion.estado === "AUTORIZADO" ? "success" : "warning", message: response.mensaje });
+      await refreshRegistration();
+      setPaymentOpen(false);
+      openRegistrationInvoices(response.item);
+    } catch (err) {
+      setFeedback({ type: err.fiscalUncertain ? "warning" : "error", message: err.message });
+      if (!err.fiscalUncertain) await refreshRegistration();
+    } finally {
+      paymentBusy.current = false;
+      setSaving(false);
+    }
+  };
+
   const submitRegistration = async (event) => {
     event.preventDefault();
+    if (!ensureNoPendingFiscal() || paymentBusy.current || saving) return;
 
     if (!paymentForm.id_socio) {
       setFeedback({ type: "error", message: "Seleccioná un socio." });
@@ -2033,7 +2085,26 @@ export default function Cuotas() {
       return;
     }
 
+    if (!condoned && (!facturacionInfo || facturacionInfo.consultando || facturacionInfo.errorConsulta)) {
+      setFeedback({ type: "warning", message: "Reintentá la consulta fiscal antes de continuar." });
+      return;
+    }
+    const invoiceRequested = !condoned && Boolean(facturar && facturacionInfo?.disponible);
+    if (invoiceRequested && !registrationContext?.facturacion_inscripcion_disponible) {
+      setFeedback({ type: "error", message: "Falta aplicar la migración fiscal de inscripciones." });
+      return;
+    }
+    paymentBusy.current = true;
     setSaving(true);
+    setFeedback({
+      type: "cargando",
+      message: condoned
+        ? "Condonando inscripción…"
+        : invoiceRequested
+          ? "Registrando inscripción y generando factura…"
+          : "Registrando inscripción…",
+    });
+    let response;
     try {
       const payload = {
         id_socio: Number(paymentForm.id_socio),
@@ -2045,35 +2116,41 @@ export default function Cuotas() {
           motivo: String(paymentForm.motivo_inscripcion || "").trim(),
         });
       } else {
-        await cuotasApi.registrarInscripcion({
-          ...payload,
-          monto: registrationAmount,
-          id_medio_pago: Number(paymentForm.id_medio_pago),
-        });
+        const data = { ...payload, monto: registrationAmount, id_medio_pago: Number(paymentForm.id_medio_pago) };
+        response = invoiceRequested
+          ? await sendFiscalOperation(paymentIdempotency.begin({ ...data, facturar: true }, false, "inscripcion_nueva"))
+          : await cuotasApi.registrarInscripcion({ ...data, facturar: false });
       }
 
+      const fiscal = response?.facturacion;
       setPaymentOpen(false);
       setRegistrationContext(null);
       setFeedback({
-        type: "success",
-        message: condoned ? "Inscripción condonada correctamente." : "Inscripción pagada correctamente.",
+        type: !fiscal || fiscal.estado === "AUTORIZADO" ? "success" : "warning",
+        message: fiscal ? response.mensaje || fiscal.mensaje : condoned ? "Inscripción condonada correctamente." : "Inscripción pagada correctamente.",
       });
+      if (fiscal) openRegistrationInvoices(response.item);
+      await Promise.allSettled([cargar(), cargarTotalesEstado(), cargarCatalogos()]);
     } catch (err) {
       setFeedback({
-        type: "error",
+        type: err.fiscalUncertain ? "warning" : "error",
         message: err.message || "No se pudo registrar la inscripción.",
       });
     } finally {
+      paymentBusy.current = false;
       setSaving(false);
     }
   };
 
   const requestDeleteRegistration = () => {
+    if (!ensureNoPendingFiscal()) return;
     const payment = registrationContext?.pago;
     if (!payment?.id_inscripcion || !paymentForm.id_socio) return;
 
     setRegistrationDeleteRow({
       estado: payment.estado,
+      facturacion: payment.facturacion || null,
+      reversalKey: newIdempotencyKey(),
       id_inscripcion: Number(payment.id_inscripcion),
       id_socio: Number(paymentForm.id_socio),
       denominacion:
@@ -2088,33 +2165,35 @@ export default function Cuotas() {
     setPaymentOpen(false);
   };
 
-  const deleteRegistrationPayment = async () => {
+  const registrationInvoice = registrationDeleteRow?.facturacion;
+  const registrationAuthorized = registrationInvoice?.estado_fiscal === "AUTORIZADO";
+  const registrationBlocked = Boolean(registrationInvoice && !registrationAuthorized && registrationInvoice.estado_fiscal !== "RECHAZADO");
+
+  const deleteRegistrationPayment = async (confirmation = {}) => {
     if (!registrationDeleteRow?.id_inscripcion) return null;
-
-    const response = await cuotasApi.eliminarInscripcion(
-      registrationDeleteRow.id_inscripcion,
-    );
-
-    await loadPaymentPeriods(
-      paymentForm.id_socio,
-      paymentForm.anio,
-      paymentForm.fecha_pago,
-      {
-        selectedMonths: paymentForm.meses,
-        activeMonth: paymentForm.mes,
-        defaultFamily: false,
-      },
-    );
-
+    if (!ensureNoPendingFiscal()) throw new Error("Recuperá primero el cobro fiscal.");
+    if (registrationBlocked) throw new Error("Resolvé el estado fiscal antes de revertir la inscripción.");
+    let response;
+    if (registrationAuthorized) {
+      const motivo = String(confirmation.motivo || "").trim();
+      if (motivo.length < 5) throw new Error("Indicá el motivo de la nota de crédito (mínimo 5 caracteres).");
+      if (reversalBusy.current) throw new Error("Ya se está procesando la reversión.");
+      reversalBusy.current = true;
+      try {
+        response = await cuotasApi.revertirInscripcionFacturada({
+          id_inscripcion: registrationDeleteRow.id_inscripcion, motivo, idempotency_key: registrationDeleteRow.reversalKey,
+        });
+      } finally { reversalBusy.current = false; }
+    } else {
+      response = await cuotasApi.eliminarInscripcion(registrationDeleteRow.id_inscripcion);
+    }
+    await refreshRegistration();
     setFeedback({
-      type: "success",
+      type: response.reversion && !response.reversion.completada ? "warning" : "success",
       message: response.mensaje || "Inscripción eliminada correctamente.",
     });
-
-    return {
-      ...response,
-      mensaje: response.mensaje || "Inscripción eliminada correctamente. La inscripción volvió a quedar pendiente.",
-    };
+    await Promise.allSettled([cargar(), cargarTotalesEstado(), cargarCatalogos()]);
+    return response;
   };
 
   const submitPayment = async (event) => {
@@ -2803,8 +2882,12 @@ export default function Cuotas() {
       const response = await sendFiscalOperation(operation, true);
       setPaymentOpen(false);
       setBarcodeOpen(false);
-      setReceiptFiscal(response.facturacion);
-      setReceipt(enrichPaymentReceipt(response.comprobante));
+      if (operation.kind === "inscripcion_nueva" || operation.kind === "inscripcion_existente") {
+        openRegistrationInvoices(response.item);
+      } else {
+        setReceiptFiscal(response.facturacion);
+        setReceipt(enrichPaymentReceipt(response.comprobante));
+      }
       clearMultipleSelection();
       captureScroll();
       setFeedback({
@@ -2849,17 +2932,6 @@ export default function Cuotas() {
                 onClick={recoverFiscalPayment} disabled={recoveringFiscal || fiscalRequestBusy.current}
                 title="Consulta el resultado o registra sólo la confirmación original si no se había guardado">
                 {recoveringFiscal ? "Recuperando cobro…" : "Recuperar cobro"}
-              </button>
-            ) : null}
-            {itemsPagina.some((item) => item.historial_fiscal_archivado) ? (
-              <button
-                type="button"
-                className="mov-btn mov-btn--ghost"
-                aria-pressed={showArchivedFiscal}
-                onClick={() => setShowArchivedFiscal((value) => !value)}
-                title="Consultar el historial fiscal de pruebas anuladas archivado sin modificar comprobantes"
-              >
-                {showArchivedFiscal ? "Ocultar archivados" : "Historial archivado"}
               </button>
             ) : null}
             <CuotasAdvancedFilters
@@ -2912,12 +2984,24 @@ export default function Cuotas() {
               : null
         }
       >
-        <ModuleFeedback
-          type={feedback?.type || "error"}
-          message={feedback?.message || error}
-          duration={feedback?.duration}
-          onClose={() => setFeedback(null)}
-        />
+        {feedback?.type === "cargando" ? (
+          <Toast
+            tipo="cargando"
+            mensaje={feedback.message}
+            persistente
+            mostrarCerrar={false}
+            cerrarConEscape={false}
+            cerrarConInteraccion={false}
+            cierreDeshabilitado
+          />
+        ) : (
+          <ModuleFeedback
+            type={feedback?.type || "error"}
+            message={feedback?.message || error}
+            duration={feedback?.duration}
+            onClose={() => setFeedback(null)}
+          />
+        )}
 
         {multiMode ? (
           <Toast
@@ -3019,7 +3103,6 @@ export default function Cuotas() {
             writable={writable}
             tipo={tipo}
             debtRowClass={debtRowClass}
-            showArchivedFiscal={showArchivedFiscal}
             actionsRef={rowActionsRef}
           />
         </GlobalDivTable>
@@ -3197,6 +3280,7 @@ export default function Cuotas() {
       <ModalPagoCuota
         paymentOpen={paymentOpen}
         paymentMode={paymentMode}
+        preferRegistrationTab={preferRegistrationTab}
         tipo={tipo}
         paymentForm={paymentForm}
         entityLabel={entityLabel}
@@ -3204,6 +3288,8 @@ export default function Cuotas() {
         submitPayment={submitPayment}
         submitRegistration={submitRegistration}
         requestDeleteRegistration={requestDeleteRegistration}
+        openRegistrationInvoices={() => openRegistrationInvoices()}
+        invoiceExistingRegistration={invoiceExistingRegistration}
         saving={saving}
         selectedMonthIds={selectedMonthIds}
         family={family}
@@ -3269,9 +3355,19 @@ export default function Cuotas() {
         open={Boolean(invoiceTarget)}
         target={invoiceTarget}
         writable={writable}
-        onClose={() => setInvoiceTarget(null)}
+        onClose={() => {
+          setInvoiceTarget(null);
+          if (returnToRegistration) {
+            setReturnToRegistration(false);
+            setPreferRegistrationTab(true);
+            setFacturacionInfo({ consultando: true, disponible: false, motivo: "Consultando facturación…" });
+            setPaymentOpen(true);
+            void refreshRegistration();
+          }
+        }}
         onChanged={() => {
           void cargar();
+          if (invoiceTarget?.inscripcion && paymentOpen) void refreshRegistration();
         }}
       />
 
@@ -3281,14 +3377,21 @@ export default function Cuotas() {
         row={registrationDeleteRow}
         onClose={() => {
           setRegistrationDeleteRow(null);
+          setPreferRegistrationTab(true);
+          setFacturacionInfo({ consultando: true, disponible: false, motivo: "Consultando facturación…" });
           setPaymentOpen(true);
         }}
         onConfirm={deleteRegistrationPayment}
-        title={registrationDeleteRow?.estado === "CONDONADO" ? "Eliminar condonación de inscripción" : "Eliminar pago de inscripción"}
+        showReason={registrationAuthorized}
+        reasonRequired={registrationAuthorized}
+        reasonLabel="Motivo de la Nota de Crédito"
+        confirmDisabled={registrationBlocked}
+        showSuccessToast={false}
+        title={registrationAuthorized ? "Revertir inscripción facturada" : registrationDeleteRow?.estado === "CONDONADO" ? "Eliminar condonación de inscripción" : "Eliminar pago de inscripción"}
         message={registrationDeleteRow?.estado === "CONDONADO" ? "¿Deseás eliminar esta condonación de inscripción?" : "¿Deseás eliminar este pago de inscripción?"}
-        warning="La inscripción volverá a quedar pendiente y podrá registrarse nuevamente con otro monto, fecha o medio de pago."
-        confirmLabel={registrationDeleteRow?.estado === "CONDONADO" ? "Eliminar condonación" : "Eliminar pago"}
-        loadingMessage="Eliminando inscripción…"
+        warning={registrationBlocked ? "La facturación requiere resolución antes de eliminar el pago." : registrationAuthorized ? "Se emitirá una Nota de Crédito por el total. El pago solo se revierte después de la autorización de ARCA." : "La inscripción volverá a quedar pendiente."}
+        confirmLabel={registrationAuthorized ? "Emitir Nota de Crédito y revertir" : registrationDeleteRow?.estado === "CONDONADO" ? "Eliminar condonación" : "Eliminar pago"}
+        loadingMessage={registrationAuthorized ? "Emitiendo Nota de Crédito…" : "Eliminando inscripción…"}
         successMessage={registrationDeleteRow?.estado === "CONDONADO" ? "Condonación de inscripción eliminada correctamente." : "Pago de inscripción eliminado correctamente."}
         errorMessage="No se pudo eliminar el pago de inscripción."
         details={[

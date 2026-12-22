@@ -81,7 +81,9 @@ async function retry(request, idComprobante) {
   return apiCall(request, 'facturacion_reintentar', { method: 'POST', data: { id_comprobante: idComprobante } });
 }
 
-test.describe.configure({ mode: 'serial' });
+// Cada caso usa sus propios socios/operaciones. Con --workers=1 se ejecutan
+// en orden, pero un fallo no debe dejar sin ejecutar los demás casos fiscales.
+test.describe.configure({ mode: 'default' });
 
 // Preparación común a todos los grupos del archivo (API e interfaz).
 test.beforeAll(async ({ request }) => {
@@ -569,12 +571,25 @@ test.describe('Facturación electrónica · interfaz', () => {
 
     await paid.getByRole('button', { name: `Eliminar pago de ${socio.nombre}` }).click();
     const reversal = page.getByRole('dialog', { name: 'Revertir pago facturado' });
-    await expect(reversal).toContainText('Se emitirá una Nota de Crédito C');
+    // Comprobar la advertencia real del modal (la factura no se borra y la
+    // reversión económica exige primero autorización fiscal).
+    await expect(reversal).toContainText('La factura se conserva.');
+    await expect(reversal).toContainText('El pago solo se revierte si ARCA autoriza la Nota de Crédito C');
+    const reverseButton = reversal.getByRole('button', { name: 'Emitir Nota de Crédito y revertir', exact: true });
     await reversal.getByRole('textbox').fill('PW E2E REVERSION DESDE UI');
-    await reversal.getByRole('button', { name: 'Emitir Nota de Crédito y revertir', exact: true }).click();
+    await expect(reverseButton).toBeEnabled();
+    await reverseButton.click();
     await expect(page.getByText(/Nota de Crédito C autorizada/).first()).toBeVisible({ timeout: 30000 });
     const after = await documentsFor(request, socio, currentPeriod());
+    expect(after).toHaveLength(1);
     expect(after[0].anulada).toBe(true);
+    expect(after[0].notas_credito).toHaveLength(1);
+    expect(after[0].notas_credito[0]).toMatchObject({
+      estado_fiscal: 'AUTORIZADO', estado_reversion: 'COMPLETADA',
+      id_comprobante_asociado: after[0].id_comprobante,
+      importe_total: after[0].importe_total,
+    });
+    expect(await paidRow(request, socio, currentPeriod())).toBeNull();
   });
 
   test('2/3 UI. desmarcar "Facturar pago" registra el pago sin factura', async ({ page, request }) => {
@@ -636,4 +651,152 @@ test.describe('Facturación electrónica · interfaz', () => {
     await expect(page.getByText(/Factura C autorizada/).first()).toBeVisible({ timeout: 30000 });
     expect(await documentsFor(request, socio, currentPeriod())).toHaveLength(1);
   });
+});
+
+test.describe('Facturación de inscripciones (MOCK aislado)', () => {
+  async function openDebt(page, socio) {
+    await page.goto('/cuotas');
+    await expect(page.getByRole('heading', { name: 'Cuotas' })).toBeVisible();
+    await page.getByLabel('Año').selectOption(String(YEAR));
+    await page.getByLabel('Mes', { exact: true }).selectOption(String(Math.max(1, Math.min(6, Math.ceil(Number(todayIso().slice(5, 7)) / 2)))));
+    await page.getByRole('textbox', { name: 'ID', exact: true }).fill(String(socio.id_socio));
+    const row = page.getByRole('row').filter({ hasText: socio.nombre }).last();
+    await expect(row).toBeVisible();
+    return row;
+  }
+  const post = (request, action, data, headers = {}) => apiCall(request, action, { method: 'POST', data, headers });
+  const registrationContext = async (request, socio) =>
+    (await apiCall(request, 'cuotas_contextos_pago', { params: {
+      id_socio: socio.id_socio, anio: YEAR, fecha_pago: todayIso(),
+    } })).inscripcion;
+  const history = async (request, socio) =>
+    (await apiCall(request, 'facturacion_comprobantes', { params: {
+      id_socio: socio.id_socio, inscripcion: 1,
+    } })).comprobantes;
+  async function registrationBody(request, socio) {
+    const { catalogos } = await quotaCatalogs(request);
+    const medium = catalogos.medios_pago.find((m) => m.activo !== false && /EFECTIVO|TRANSFERENCIA/i.test(m.nombre));
+    expect(medium).toBeTruthy();
+    return { id_socio: socio.id_socio, fecha_pago: todayIso(), monto: 10000, id_medio_pago: medium.id_medio_pago };
+  }
+
+  test('Factura C, PDF, reenvío, separación de cuotas y NC total sin duplicados', async ({ request }) => {
+    const socio = await newSocio(request, 'INSCRIPCION FISCAL');
+    const before = await memberIncome(request, socio);
+    const data = { ...await registrationBody(request, socio), facturar: true, idempotency_key: key() };
+    const result = await post(request, 'cuotas_registrar_inscripcion', data);
+    expect(result.facturacion.estado).toBe('AUTORIZADO');
+    const invoice = result.facturacion.comprobantes[0];
+    expect(invoice).toMatchObject({ tipo: 'Factura C', importe_total: '10000.00', documento_disponible: true, simulado: true });
+    const again = await post(request, 'cuotas_registrar_inscripcion', data);
+    expect(again.item.id_inscripcion).toBe(result.item.id_inscripcion);
+    expect(again.facturacion.comprobantes[0].id_comprobante).toBe(invoice.id_comprobante);
+    const [doc] = await history(request, socio);
+    expect(doc).toMatchObject({ id_comprobante: invoice.id_comprobante, origen_pago: 'INSCRIPCION' });
+    expect(doc.lineas).toMatchObject([{ id_inscripcion: result.item.id_inscripcion, descripcion: 'Inscripción de socio' }]);
+    expect(await documentsFor(request, socio, 1)).toHaveLength(0);
+    const after = await memberIncome(request, socio);
+    expect(after.total - before.total).toBe(10000);
+    const pdf = await apiBinaryResult(request, 'facturacion_comprobante_pdf', { params: { id_comprobante: invoice.id_comprobante } });
+    expect(pdf.status).toBe(200);
+    expect(pdf.buffer.subarray(0, 5).toString()).toBe('%PDF-');
+    expect((await registrationContext(request, socio)).pago.facturacion.id_comprobante).toBe(invoice.id_comprobante);
+    await expectApiError(request, 'cuotas_eliminar_inscripcion', { method: 'POST', data: { id_inscripcion: result.item.id_inscripcion } }, { status: 409, code: 'INSCRIPCION_FACTURADA' });
+    const reversalData = { id_inscripcion: result.item.id_inscripcion, motivo: 'PW E2E REVERSIÓN INSCRIPCIÓN', idempotency_key: key() };
+    const reversal = await post(request, 'facturacion_revertir_inscripcion', reversalData);
+    expect(reversal.reversion.completada).toBe(true);
+    expect(reversal.nota_credito).toMatchObject({ tipo: 'Nota de Crédito C', importe_total: '10000.00', estado_fiscal: 'AUTORIZADO' });
+    const repeat = await post(request, 'facturacion_revertir_inscripcion', reversalData);
+    expect(repeat.nota_credito.id_comprobante).toBe(reversal.nota_credito.id_comprobante);
+    expect(await registrationContext(request, socio)).toMatchObject({ registrada: false, historial_fiscal: true, pago: null });
+    const docs = await history(request, socio);
+    expect(docs).toHaveLength(1);
+    expect(docs[0].anulada).toBe(true);
+    expect(docs[0].notas_credito).toHaveLength(1);
+    expect((await memberIncome(request, socio)).total).toBe(before.total);
+  });
+
+  test('regularizar inscripción ya cobrada sin crear un segundo ingreso', async ({ request }) => {
+    const socio = await newSocio(request, 'INSCRIPCION EXISTENTE');
+    const paid = await post(request, 'cuotas_registrar_inscripcion', await registrationBody(request, socio));
+    expect(paid.facturacion).toBeUndefined();
+    expect(await history(request, socio)).toHaveLength(0);
+    const before = await memberIncome(request, socio);
+    const data = { id_inscripcion: paid.item.id_inscripcion, facturar: true, confirmar_sin_factura_externa: true, idempotency_key: key() };
+    const result = await post(request, 'cuotas_facturar_inscripcion', data);
+    expect(result.facturacion.estado).toBe('AUTORIZADO');
+    expect(result.item.id_inscripcion).toBe(paid.item.id_inscripcion);
+    expect(await memberIncome(request, socio)).toEqual(before);
+    const replay = await post(request, 'cuotas_facturar_inscripcion', data);
+    expect(replay.facturacion.id_operacion).toBe(result.facturacion.id_operacion);
+    await expectApiError(request, 'cuotas_facturar_inscripcion', { method: 'POST', data: { ...data, idempotency_key: key() } }, { status: 409, code: 'INSCRIPCION_YA_FACTURADA' });
+    expect(await history(request, socio)).toHaveLength(1);
+  });
+
+  test('NC autorizada con reversión pendiente conserva el pago y la recuperación lo elimina una sola vez', async ({ request }) => {
+    const socio = await newSocio(request, 'INSCRIPCION RECUPERAR NC');
+    const result = await post(request, 'cuotas_registrar_inscripcion', { ...await registrationBody(request, socio), facturar: true, idempotency_key: key() });
+    const reversal = await post(request, 'facturacion_revertir_inscripcion', {
+      id_inscripcion: result.item.id_inscripcion, motivo: 'PW E2E FALLA REVERSIÓN', idempotency_key: key(),
+    }, scenario('FALLA_REVERSION'));
+    expect(reversal.reversion.completada).toBe(false);
+    expect(reversal.nota_credito.autorizado).toBe(true);
+    expect((await registrationContext(request, socio)).pagada).toBe(true);
+    const done = await retry(request, reversal.nota_credito.id_comprobante);
+    expect(done.comprobante.estado_reversion).toBe('COMPLETADA');
+    expect((await registrationContext(request, socio)).pagada).toBe(false);
+  });
+  test('UI: checkbox por defecto, factura en inscripción y ojito después de nota de crédito', async ({ page, request }) => {
+    const socio = await newSocio(request, 'INSCRIPCION UI');
+    const data = await registrationBody(request, socio);
+    const row = await openDebt(page, socio);
+    await row.getByRole('button', { name: `Registrar pago de ${socio.nombre}` }).click();
+    let dialog = page.getByRole('dialog').filter({ hasText: socio.nombre }).last();
+    await dialog.getByRole('tab', { name: /^Inscripción/ }).click();
+    await expect(dialog.getByRole('checkbox', { name: 'Facturar pago' })).toBeChecked();
+    await dialog.getByLabel('Monto de inscripción *').fill('10000');
+    await dialog.getByLabel('Medio de pago de inscripción *').selectOption(String(data.id_medio_pago));
+    // Mantener el POST en espera para observar el toast, sin modificar el pedido ni emitir fuera de MOCK.
+    const registrationUrl = /[?&]action=cuotas_registrar_inscripcion(?:&|$)/;
+    let releaseRegistration;
+    const registrationGate = new Promise(resolve => { releaseRegistration = resolve; });
+    const holdRegistration = async route => {
+      await registrationGate;
+      await route.continue();
+    };
+    await page.route(registrationUrl, holdRegistration);
+    const progress = page.locator('.toast-cargando').filter({ hasText: 'Registrando inscripción y generando factura…' });
+    try {
+      await dialog.getByRole('button', { name: 'Registrar inscripción', exact: true }).click();
+      await expect(progress).toBeVisible();
+      await expect(dialog.getByRole('button', { name: 'Guardando...' })).toBeDisabled();
+      await expect(progress.getByRole('button')).toHaveCount(0);
+      // Superar el timeout habitual de ModuleFeedback: la carga no debe desaparecer.
+      await page.waitForTimeout(3500);
+      await expect(progress).toBeVisible();
+    } finally {
+      releaseRegistration();
+      await page.unroute(registrationUrl, holdRegistration);
+    }
+    let docs = page.getByRole('dialog', { name: 'Comprobantes fiscales' });
+    await expect(docs.getByRole('button', { name: /Descargar PDF de Factura C/ })).toBeVisible({ timeout: 30000 });
+    await expect(progress).toHaveCount(0);
+    await docs.getByRole('button', { name: 'Cerrar', exact: true }).last().click();
+    const renewed = await openDebt(page, socio);
+    await renewed.getByRole('button', { name: `Registrar pago de ${socio.nombre}` }).click();
+    dialog = page.getByRole('dialog').filter({ hasText: socio.nombre }).last();
+    await dialog.getByRole('tab', { name: /^Inscripción/ }).click();
+    await dialog.getByRole('button', { name: 'Ver comprobantes fiscales de la inscripción' }).click();
+    docs = page.getByRole('dialog', { name: 'Comprobantes fiscales' });
+    await expect(docs.getByRole('button', { name: /Descargar PDF de Factura C/ })).toBeVisible();
+    await docs.getByRole('button', { name: 'Cerrar', exact: true }).last().click();
+    await dialog.getByRole('button', { name: 'Eliminar pago de inscripción', exact: true }).click();
+    const reversal = page.getByRole('dialog', { name: 'Revertir inscripción facturada' });
+    await reversal.getByLabel('Motivo de la Nota de Crédito').fill('PW E2E REVERSIÓN UI');
+    await reversal.getByRole('button', { name: 'Emitir Nota de Crédito y revertir' }).click();
+    await expect.poll(async () => (await registrationContext(request, socio)).pagada).toBe(false);
+    await dialog.getByRole('button', { name: 'Ver comprobantes fiscales de la inscripción' }).click();
+    await expect(page.getByRole('dialog', { name: 'Comprobantes fiscales' })).toContainText('Anulada por Nota de Crédito');
+  });
+
 });

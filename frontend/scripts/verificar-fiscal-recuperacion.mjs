@@ -118,4 +118,28 @@ await test("Separación por cuenta/entorno y respaldo en memoria", async () => {
   const tmp = fallback.begin(payload()); assert.equal(fallback.request(tmp).idempotency_key, tmp.key);
   fallback.reset();
 });
+for (const kind of ["inscripcion_nueva", "inscripcion_existente"]) {
+  await test(`Inscripción: ${kind} conserva el endpoint y la clave tras perder respuesta`, async () => {
+    const t = make(kind);
+    const op = t.begin({ facturar: true, id_inscripcion: 151, monto: 10000 }, false, kind);
+    await assert.rejects(send(t, op, async () => { throw new Error("offline"); }), /No se pudo confirmar/);
+    const restored = make(kind);
+    const result = await send(restored, restored.pending(), async (data, multiple, endpoint) => {
+      assert.equal(endpoint, kind);
+      assert.equal(multiple, false);
+      assert.equal(data.idempotency_key, op.key);
+      return { exito: true, item: { id_inscripcion: 151 }, items: [{ id_inscripcion: 151 }],
+        facturacion: { id_operacion: 9, estado: "AUTORIZADO", comprobantes: [{ id_comprobante: 8 }] } };
+    }, true);
+    assert.equal(result.item.id_inscripcion, 151);
+    assert.equal(restored.pending(), null);
+  });
+}
+await test("Durante recuperación de inscripción ya registrada se conserva clave", async () => {
+  const t = make("registration-conflict");
+  const op = t.begin({ facturar: true, id_socio: 8, monto: 10000 }, false, "inscripcion_nueva");
+  await assert.rejects(send(t, op, async () => { throw failure(409, "INSCRIPCION_YA_REGISTRADA"); }, true), /No se pudo confirmar/);
+  assert.equal(t.pending().key, op.key);
+  t.reset();
+});
 console.log("\n" + passed + " pruebas OK. Sin acceso a ARCA, R2 o base de datos.");

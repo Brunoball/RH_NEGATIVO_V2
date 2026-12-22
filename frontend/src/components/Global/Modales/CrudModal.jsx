@@ -59,6 +59,9 @@ export default function CrudModal({
   hideCancel = false,
   cancelLabel = "Cancelar",
   footerStart = null,
+  // Opt-in: algunos flujos necesitan un marco fijo mientras cargan datos.
+  animateSize = true,
+  keepFooterWhileLoading = false,
   modalClassName = "",
   closeOnBackdrop = true,
   closeOnEscape = true,
@@ -79,7 +82,7 @@ export default function CrudModal({
   const savingRef = useRef(saving);
   onCloseRef.current = onClose;
   savingRef.current = saving;
-  useAnimatedModalSize(modalRef, open);
+  useAnimatedModalSize(modalRef, open && animateSize);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -110,6 +113,7 @@ export default function CrudModal({
   }, [open, closeOnEscape]);
 
   if (!open) return null;
+  const showFooterStart = Boolean(footerStart && (!loading || keepFooterWhileLoading));
   return createPortal(
     <div
       className="entity-modal-overlay"
@@ -158,9 +162,9 @@ export default function CrudModal({
               children
             )}
           </div>
-          {(footerStart && !loading) || !hideCancel || !hideSubmit ? (
+          {showFooterStart || !hideCancel || !hideSubmit ? (
             <footer className="entity-modal__footer">
-              {footerStart && !loading ? (
+              {showFooterStart ? (
                 <div className="entity-modal__footer-start">{footerStart}</div>
               ) : null}
               {!hideCancel ? (

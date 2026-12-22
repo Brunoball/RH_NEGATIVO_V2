@@ -154,7 +154,7 @@ function FiscalDocument({ doc, writable, busy, onDownload, onRetry, nested = fal
       {doc.mensaje && (doc.estado_fiscal !== "AUTORIZADO" || doc.requiere_atencion) ? <p className={`fiscal-doc__message ${tone(doc)}`}>{doc.mensaje}</p> : null}
 
       <details className="fiscal-doc__detail">
-        <summary>Detalle fiscal y cuotas</summary>
+        <summary>{doc.origen_pago === "INSCRIPCION" ? "Detalle fiscal e inscripción" : "Detalle fiscal y cuotas"}</summary>
         <dl className="fiscal-doc__grid">
           <div><dt>Receptor</dt><dd>{doc.receptor || "—"}{doc.doc_nro ? ` · DNI ${doc.doc_nro}` : ""}</dd></div>
           <div><dt>CAE</dt><dd>{doc.cae || "—"}</dd></div>
@@ -165,9 +165,9 @@ function FiscalDocument({ doc, writable, busy, onDownload, onRetry, nested = fal
           <p className="fiscal-doc__message">{doc.mensaje}</p>
         ) : null}
         {Array.isArray(doc.lineas) && doc.lineas.length ? (
-          <ul className="fiscal-doc__lines" aria-label="Cuotas incluidas">
+          <ul className="fiscal-doc__lines" aria-label={doc.origen_pago === "INSCRIPCION" ? "Inscripción incluida" : "Cuotas incluidas"}>
             {doc.lineas.map((line) => (
-              <li key={`${line.id_pago_origen}-${line.id_periodo}-${line.anio}`}>
+              <li key={line.id_inscripcion ? `inscripcion-${line.id_inscripcion}` : `${line.id_pago_origen}-${line.id_periodo}-${line.anio}`}>
                 <CuotaDescripcion descripcion={line.descripcion} />
                 <strong>{money(line.importe)}</strong>
               </li>
@@ -202,14 +202,13 @@ export default function ModalFacturaPago({ open, target, writable = false, onClo
   const [notice, setNotice] = useState("");
   const [documents, setDocuments] = useState([]);
   const currentDocuments = documents.filter((doc) => !doc.archivado_visual);
-  const archivedDocuments = documents.filter((doc) => doc.archivado_visual);
 
   const load = useCallback(async () => {
     if (!target) return;
     setLoading(true);
     setError("");
     try {
-      const params = target.id_pago
+      const params = target.inscripcion ? { id_socio: target.id_socio, inscripcion: 1 } : target.id_pago
         ? { id_pago: target.id_pago, id_socio: target.id_socio, anio: target.anio, id_periodo: target.id_periodo }
         : { id_socio: target.id_socio, anio: target.anio, id_periodo: target.id_periodo };
       const response = await cuotasApi.comprobantesFiscales(params);
@@ -279,7 +278,7 @@ export default function ModalFacturaPago({ open, target, writable = false, onClo
     >
       {error ? <div className="fiscal-docs__alert is-error" role="alert">{error}</div> : null}
       {notice ? <div className="fiscal-docs__alert" role="status">{notice}</div> : null}
-      {!loading && !documents.length && !error ? (
+      {!loading && !currentDocuments.length && !error ? (
         <p className="fiscal-docs__empty">Este pago no tiene comprobantes fiscales. Los pagos registrados sin facturar no generan factura.</p>
       ) : null}
       <div className="fiscal-docs__list">
@@ -293,21 +292,7 @@ export default function ModalFacturaPago({ open, target, writable = false, onClo
             onRetry={retry}
           />
         ))}
-        {archivedDocuments.length > 0 ? (
-          <details className="fiscal-doc__detail" key={target ? `${target.id_socio}-${target.anio}-${target.id_periodo}` : "archivo"}>
-            <summary>Historial archivado · pruebas anuladas ({archivedDocuments.length})</summary>
-            {archivedDocuments.map((doc) => (
-              <FiscalDocument
-                key={doc.id_comprobante}
-                doc={doc}
-                writable={false}
-                busy={busy}
-                onDownload={downloadPdf}
-                onRetry={retry}
-              />
-            ))}
-          </details>
-        ) : null}
+
       </div>
     </CrudModal>
   );

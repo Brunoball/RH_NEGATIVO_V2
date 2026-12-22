@@ -63,8 +63,75 @@
 }
 
 /* Modal de cobro simplificado: una sola pantalla y total fijo en el pie. */
+/* Marco estable desde el primer paint: el cargador, las pestañas y los
+   resultados fiscales reemplazan contenido dentro del mismo contenedor.
+   No se anima height en CrudModal para este flujo; sólo la entrada habitual. */
 .cuotas-modal--payment.entity-modal {
   width: min(920px, 100%);
+  height: min(680px, calc(100dvh - 36px));
+}
+
+.cuotas-modal--payment > form {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.cuotas-modal--payment .entity-modal__body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.cuotas-modal--payment .entity-modal__body.is-loading {
+  display: grid;
+  align-content: stretch;
+  scrollbar-gutter: stable;
+}
+
+.cuotas-modal--payment .entity-modal__body.is-loading .global-loader--modal {
+  min-height: 0;
+  height: 100%;
+  padding: 12px;
+}
+
+.cuotas-modal--payment .entity-modal__footer {
+  min-height: 110px;
+}
+
+.cuotas-payment-footer-placeholder {
+  width: min(310px, 100%);
+  min-width: min(240px, 100%);
+  pointer-events: none;
+}
+
+.cuotas-payment-footer-placeholder > span,
+.cuotas-payment-footer-placeholder > strong,
+.cuotas-payment-footer-placeholder > small,
+.cuotas-payment-placeholder-option {
+  display: block;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--balto-text, #475569) 13%, transparent);
+}
+
+.cuotas-payment-placeholder-label { width: 86px; height: 10px; }
+.cuotas-payment-placeholder-detail { width: 106px; height: 9px; margin-top: 4px; }
+.cuotas-payment-placeholder-amount { width: 85px; height: 18px; justify-self: end; }
+.cuotas-payment-placeholder-option {
+  grid-column: 1 / -1;
+  height: 31px;
+  margin-top: 6px;
+}
+
+@media (max-width: 720px) {
+  .cuotas-modal--payment.entity-modal {
+    height: min(680px, calc(100dvh - 20px));
+  }
+
+  .cuotas-modal--payment .cuotas-payment-footer-placeholder {
+    width: 100%;
+    min-width: 0;
+  }
 }
 
 .cuotas-modal--payment .entity-modal__body {
@@ -2128,4 +2195,32 @@ html[data-theme="oscuro"] .cuotas-registration-paid__delete:focus-visible {
   height: 1.1rem;
   flex: 0 0 auto;
   margin: 0;
+}
+
+/* Acciones fiscales de inscripción: ojo junto al tachito, sin superposición. */
+.cuotas-registration-paid__eye {
+  position: absolute; top: 13px; right: 53px; z-index: 2;
+  width: 32px; height: 32px; display: grid; place-items: center;
+  border: 1px solid currentColor; border-radius: 9px; padding: 0;
+  background: transparent; color: var(--balto-primary, #2563eb); cursor: pointer;
+}
+.cuotas-registration-paid__eye:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.cuotas-registration-paid__eye:hover { background: rgba(37,99,235,.08); }
+.cuotas-registration-paid:has(.cuotas-registration-paid__eye) { padding-right: 95px; }
+.cuotas-registration-paid__content > button { justify-self: start; margin-top: 6px; }
+
+/* Evita que la explicación y el botón fiscal ocupen una columna estrecha. */
+.cuotas-modal--payment .cuotas-payment-footer-total > .mov-btn {
+  grid-column: 1 / -1;
+  min-width: 0;
+  white-space: normal;
+  height: auto;
+  min-height: 32px;
+}
+
+.cuotas-payment-footer-total > .cuotas-payment-fiscal-warning {
+  grid-column: 1 / -1;
+  grid-row: auto;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
 }

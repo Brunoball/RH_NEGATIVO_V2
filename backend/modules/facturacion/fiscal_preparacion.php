@@ -205,6 +205,55 @@ final class FiscalPreparacion
         return $ids;
     }
 
+    /** Inscripción: un cobro único, sin inventar período de cuota ni id_pago. */
+    public static function prepararInscripcion(PDO $db, int $operationId, string $entorno, array $item, ?int $userId): array
+    {
+        self::validarReceptores($db, [(int)$item['id_socio']], $entorno);
+        if (($item['estado'] ?? '') !== 'PAGADO' || (int)$item['monto'] <= 0 || !(int)$item['id_medio_pago']) {
+            throw new FiscalException('La inscripción no contiene un cobro facturable.', 'FACTURACION_SIN_IMPORTE', 422);
+        }
+        $socio = (int)$item['id_socio'];
+        $r = self::receptores($db, [$socio])[$socio];
+        $dni = self::dniValido($r['dni']);
+        $emisor = $entorno === FiscalConfig::ENTORNO_MOCK ? FiscalMockConstantes::emisor() : FiscalConfig::emisor();
+        $total = self::importe(self::centavos($item['monto']));
+        $date = (string)$item['fecha_pago'];
+        $detail = [
+            'orden'=>1, 'id_inscripcion'=>(int)$item['id_inscripcion'], 'id_socio'=>$socio,
+            'codigo'=>'INSCRIPCION', 'descripcion'=>'Inscripción de socio', 'monto_base'=>$total,
+            'porcentaje_descuento'=>null, 'importe'=>$total,
+        ];
+        $snapshot = [
+            'version'=>1, 'origen_pago'=>'INSCRIPCION', 'clase'=>'FACTURA',
+            'cbte_tipo'=>FiscalConfig::CBTE_FACTURA_C, 'letra'=>'C', 'entorno'=>$entorno,
+            'emisor'=>$emisor,
+            'receptor'=>['id_socio'=>$socio,'nombre'=>(string)$r['nombre'],
+                'doc_tipo'=>FiscalConfig::DOC_TIPO_DNI,'doc_nro'=>$dni,
+                'condicion_iva_id'=>FiscalConfig::CONDICION_IVA_CONSUMIDOR_FINAL,
+                'condicion_iva'=>'Consumidor Final','domicilio'=>self::domicilio($r)],
+            'concepto'=>FiscalConfig::CONCEPTO_SERVICIOS,
+            'fch_serv_desde'=>$date,'fch_serv_hasta'=>$date,'moneda'=>FiscalConfig::MONEDA,
+            'condicion_venta'=>'Contado','medio_pago'=>(string)$item['medio_pago'],
+            'fecha_pago'=>$date,'id_medio_pago'=>(int)$item['id_medio_pago'],
+            'lineas'=>[$detail],'importe_total'=>$total,
+        ];
+        $id = FiscalRepo::crearComprobante($db, [
+            'id_operacion'=>$operationId,'clase'=>'FACTURA','cbte_tipo'=>FiscalConfig::CBTE_FACTURA_C,
+            'entorno'=>$entorno,'cuit_emisor'=>(int)$emisor['cuit'],'punto_venta'=>(int)$emisor['punto_venta'],
+            'concepto'=>FiscalConfig::CONCEPTO_SERVICIOS,'fch_serv_desde'=>$date,'fch_serv_hasta'=>$date,
+            'doc_tipo'=>FiscalConfig::DOC_TIPO_DNI,'doc_nro'=>$dni,
+            'condicion_iva_receptor'=>FiscalConfig::CONDICION_IVA_CONSUMIDOR_FINAL,
+            'id_socio_receptor'=>$socio,'receptor_nombre'=>mb_substr((string)$r['nombre'],0,160),
+            'importe_total'=>$total,'moneda'=>FiscalConfig::MONEDA,'snapshot'=>$snapshot,
+            'estado_reversion'=>'NO_APLICA','id_usuario'=>$userId,
+        ]);
+        FiscalRepo::crearVinculoInscripcion($db, $id, $item, true);
+        FiscalRepo::evento($db,$id,'INTENCION_REGISTRADA',null,'PENDIENTE',[
+            'operacion'=>$operationId,'id_inscripcion'=>(int)$item['id_inscripcion'],'importe'=>$total
+        ],'WEB',$userId);
+        return [$id];
+    }
+
     /**
      * Crea la Nota de Crédito C PENDIENTE por el total de una factura autorizada.
      * Usa exclusivamente los datos históricos (snapshot) de la factura original.
@@ -252,6 +301,13 @@ final class FiscalPreparacion
             'estado_reversion' => 'PENDIENTE',
             'id_usuario' => $userId,
         ]);
+        if (FiscalRepo::esInscripcion($factura)) {
+            $link = FiscalRepo::vinculoInscripcion($db, (int)$factura['id_comprobante'], true);
+            if (!$link || $link['id_inscripcion'] === null || $lines) {
+                throw new FiscalException('Vínculo de inscripción inconsistente.', 'REVERSION_INCONSISTENTE', 409);
+            }
+            FiscalRepo::crearVinculoInscripcion($db, $id, $link, false);
+        }
         foreach ($lines as $line) {
             FiscalRepo::crearLinea($db, $id, (int)$line['orden'], [
                 'id_pago' => (int)$line['id_pago_origen'],

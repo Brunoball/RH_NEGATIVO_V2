@@ -333,6 +333,8 @@ function e2e_scope_guard(string $action, array $auth): void
             e2e_assert_socio_ids($db, $action, $body);
             return;
 
+        case 'cuotas_facturar_inscripcion':
+        case 'facturacion_revertir_inscripcion':
         case 'cuotas_eliminar_inscripcion':
             e2e_assert_payment($db, $action, $body['id_inscripcion'] ?? $body['id'] ?? null, 'pagos_inscripcion', 'id_inscripcion');
             return;

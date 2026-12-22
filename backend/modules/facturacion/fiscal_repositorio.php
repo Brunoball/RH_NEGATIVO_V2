@@ -36,6 +36,61 @@ final class FiscalRepo
         }
     }
 
+    /** Migración independiente: las cuotas siguen funcionando sin ella. */
+    public static function inscripcionesDisponibles(PDO $db): bool
+    {
+        try {
+            $db->query('SELECT id_inscripcion, id_inscripcion_origen FROM fe_inscripcion_vinculos LIMIT 0');
+            return true;
+        } catch (PDOException $e) {
+            if ((int)($e->errorInfo[1] ?? 0) !== 1146) throw $e;
+            return false;
+        }
+    }
+
+    public static function requerirInscripciones(PDO $db): void
+    {
+        self::requerirTablas($db);
+        if (!self::inscripcionesDisponibles($db)) {
+            throw new FiscalException('Falta aplicar la migración fiscal de inscripciones.', 'FACTURACION_SIN_MIGRACION', 503);
+        }
+    }
+
+    public static function esInscripcion(array $c): bool
+    {
+        $snapshot = json_decode((string)($c['snapshot'] ?? ''), true);
+        return ($snapshot['origen_pago'] ?? '') === 'INSCRIPCION';
+    }
+
+    public static function vinculoInscripcion(PDO $db, int $id, bool $lock = false): ?array
+    {
+        self::requerirInscripciones($db);
+        $q = $db->prepare('SELECT * FROM fe_inscripcion_vinculos WHERE id_comprobante = ?' . ($lock ? ' FOR UPDATE' : ''));
+        $q->execute([$id]);
+        return $q->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    public static function inscripcionActiva(PDO $db, int $id, bool $lock = false): ?array
+    {
+        if (!self::inscripcionesDisponibles($db)) return null;
+        $q = $db->prepare('SELECT c.* FROM fe_inscripcion_vinculos v
+            JOIN fe_comprobantes c ON c.id_comprobante = v.id_comprobante
+            WHERE v.id_inscripcion = ?' . ($lock ? ' FOR UPDATE' : ''));
+        $q->execute([$id]);
+        return $q->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    public static function crearVinculoInscripcion(PDO $db, int $doc, array $r, bool $activo): void
+    {
+        $original = (int)($r['id_inscripcion_origen'] ?? $r['id_inscripcion']);
+        $db->prepare('INSERT INTO fe_inscripcion_vinculos
+            (id_comprobante,id_inscripcion,id_inscripcion_origen,id_socio,importe,fecha_pago,id_medio_pago)
+            VALUES (?,?,?,?,?,?,?)')->execute([
+                $doc, $activo ? $original : null, $original, (int)$r['id_socio'],
+                $r['importe'] ?? $r['monto'], $r['fecha_pago'], (int)$r['id_medio_pago'],
+            ]);
+    }
+
     public static function json(mixed $value): ?string
     {
         if ($value === null) return null;

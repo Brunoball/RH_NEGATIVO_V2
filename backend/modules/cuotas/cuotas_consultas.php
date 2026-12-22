@@ -501,7 +501,7 @@ abstract class CuotasConsultas extends CuotasSoporte
         ]];
     }
 
-    protected static function contextoInscripcionDatos(PDO $db, int $partnerId): array
+    protected static function contextoInscripcionDatos(PDO $db, int $partnerId, bool $mock = false): array
     {
         self::validarEsquema($db);
 
@@ -556,7 +556,23 @@ abstract class CuotasConsultas extends CuotasSoporte
             ];
         }
 
+        $fiscalInscripcion = FiscalRepo::inscripcionesDisponibles($db);
+        $historyFiscal = false;
+        if ($fiscalInscripcion) {
+            $q = $db->prepare('SELECT 1 FROM fe_inscripcion_vinculos v
+                JOIN fe_comprobantes c ON c.id_comprobante=v.id_comprobante
+                WHERE v.id_socio=? AND c.entorno ' . ( $mock ? "= 'MOCK'" : "<> 'MOCK'") . ' LIMIT 1');
+            $q->execute([$partnerId]);
+            $historyFiscal = (bool)$q->fetchColumn();
+            if ($paymentRow !== null) {
+                $doc = FiscalRepo::inscripcionActiva($db,(int)$paymentRow['id_inscripcion']);
+                $paymentRow['facturacion'] = $doc && ($doc['entorno'] === 'MOCK') === $mock ? FiscalConsultas::resumen($doc,FiscalRepo::notaCreditoVigente($db,(int)$doc['id_comprobante'])) : null;
+            }
+        }
+
         return [
+            'facturacion_inscripcion_disponible' => $fiscalInscripcion,
+            'historial_fiscal' => $historyFiscal,
             'id_socio' => (int)$partnerRow['id_socio'],
             'socio' => (string)$partnerRow['nombre'],
             'documento' => $partnerRow['dni'],

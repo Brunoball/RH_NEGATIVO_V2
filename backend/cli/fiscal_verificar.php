@@ -62,6 +62,7 @@ $check('Directorios privados escribibles', static function () {
 });
 $check('Configuración R2', static fn() => FiscalConfig::r2()['bucket']);
 $check('Tablas fiscales', static fn() => FiscalRepo::tablasDisponibles(app_db()) ? 'presentes' : throw new FiscalException('Falta ejecutar sql/002_facturacion_tablas.sql'));
+$check('Vínculos fiscales de inscripciones', static fn() => FiscalRepo::inscripcionesDisponibles(app_db()) ? 'presentes' : throw new FiscalException('Falta ejecutar 01_FACTURACION_INSCRIPCIONES.sql'));
 
 if (!isset($options['sin-red'])) {
     $entorno = null;

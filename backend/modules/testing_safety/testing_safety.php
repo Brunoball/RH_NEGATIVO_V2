@@ -11,7 +11,7 @@ final class TestingSafety
         'medios_pago', 'periodo', 'pagos', 'pagos_inscripcion',
         'contable_opciones', 'contable_ingresos', 'contable_egresos',
         'sis_usuarios', 'sis_sesiones', 'sis_login_auditoria', 'auditoria',
-        'fe_operaciones', 'fe_comprobantes', 'fe_comprobante_lineas', 'fe_eventos',
+        'fe_operaciones', 'fe_comprobantes', 'fe_comprobante_lineas', 'fe_inscripcion_vinculos', 'fe_eventos',
     ];
 
     public static function probe(): never
@@ -173,6 +173,7 @@ final class TestingSafety
             // Facturación: Playwright sólo genera datos del entorno MOCK.
             'fe_operaciones', 'fe_comprobantes' => ($row['entorno'] ?? '') === 'MOCK',
             'fe_comprobante_lineas' => $in('socios', $row['id_socio'] ?? null) || in_array((int)($row['id_comprobante'] ?? 0), $sets['fe_mock'] ?? [], true),
+            'fe_inscripcion_vinculos' => in_array((int)($row['id_comprobante'] ?? 0), $sets['fe_mock'] ?? [], true),
             'fe_eventos' => in_array((int)($row['id_comprobante'] ?? 0), $sets['fe_mock'] ?? [], true),
             default => $containsMarker($row),
         };

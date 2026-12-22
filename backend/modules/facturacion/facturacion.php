@@ -80,11 +80,15 @@ final class Facturacion
             $socioId = $optional('id_socio', 'socio');
             $year = $optional('anio', 'año', 2000, 2100);
             $periodId = $optional('id_periodo', 'período', 1, 7);
-            if ($paymentId === null && ($socioId === null || $year === null || $periodId === null)) {
+            $inscripcion = ($_GET['inscripcion'] ?? '') === '1' || ($_GET['inscripcion'] ?? null) === 1;
+            if ($inscripcion && ($socioId === null || $paymentId !== null)) {
+                throw new FiscalException('Indicá el socio de la inscripción.', 'VALIDATION_ERROR',422);
+            }
+            if (!$inscripcion && $paymentId === null && ($socioId === null || $year === null || $periodId === null)) {
                 throw new FiscalException('Indicá el pago o el período a consultar.', 'VALIDATION_ERROR', 422);
             }
             $mock = FiscalContexto::esSolicitudE2E($auth);
-            $items = FiscalConsultas::comprobantesRelacionados($db, $paymentId, $socioId, $year, $periodId);
+            $items = FiscalConsultas::comprobantesRelacionados($db, $paymentId, $socioId, $year, $periodId, $inscripcion);
             api_success(['comprobantes' => array_values(array_filter($items, static fn(array $item): bool => $item['simulado'] === $mock))]);
         });
     }
@@ -136,6 +140,15 @@ final class Facturacion
         self::seguro(static function (): void {
             $auth = require_admin();
             $result = FiscalReversion::revertir($auth, request_body());
+            api_success($result, (string)$result['mensaje']);
+        });
+    }
+
+    public static function revertirInscripcion(): never
+    {
+        self::seguro(static function (): void {
+            $auth = require_admin();
+            $result = FiscalReversion::revertir($auth, request_body(), true);
             api_success($result, (string)$result['mensaje']);
         });
     }

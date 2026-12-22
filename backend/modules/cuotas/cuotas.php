@@ -53,15 +53,37 @@ final class Cuotas extends CuotasRegistros
             'anio' => $year,
             'fecha_pago' => $date,
             'periodos' => self::contextosPagoDatos($auth['db'], $partnerId, $year, $date),
-            'inscripcion' => self::contextoInscripcionDatos($auth['db'], $partnerId),
+            'inscripcion' => self::contextoInscripcionDatos($auth['db'], $partnerId, FiscalContexto::esSolicitudE2E($auth)),
         ]);
     }
 
     public static function registrarInscripcion(): never
     {
         $auth = require_admin();
-        $item = self::registrarInscripcionDatos($auth, request_body());
-        api_success(['item' => $item], 'Inscripción pagada correctamente.');
+        $body = request_body();
+        Facturacion::seguro(static function () use ($auth,$body): void {
+            if (!FiscalCobro::solicitado($body)) {
+                api_success(['item'=>self::registrarInscripcionDatos($auth,$body)],'Inscripción pagada correctamente.');
+            }
+            $result = FiscalCobro::registrar($auth,$body,static function (array $hooks) use ($auth,$body): array {
+                $item = self::registrarInscripcionDatos($auth,$body,false,$hooks);
+                return ['item'=>$item,'items'=>[$item]];
+            },'INSCRIPCION_NUEVA');
+            api_success($result,'Inscripción registrada. '.$result['facturacion']['mensaje']);
+        });
+    }
+
+    public static function facturarInscripcionExistente(): never
+    {
+        $auth = require_admin();
+        $body = request_body();
+        Facturacion::seguro(static function () use ($auth,$body): void {
+            if (!FiscalCobro::solicitado($body)) throw new FiscalException('Confirmá la facturación.','VALIDATION_ERROR',422);
+            $result = FiscalCobro::registrar($auth,$body,
+                static fn(array $hooks): array => self::facturarInscripcionExistenteDatos($auth,$body,$hooks),
+                'INSCRIPCION_EXISTENTE');
+            api_success($result,'Inscripción existente. '.$result['facturacion']['mensaje']);
+        });
     }
 
     public static function condonarInscripcion(): never

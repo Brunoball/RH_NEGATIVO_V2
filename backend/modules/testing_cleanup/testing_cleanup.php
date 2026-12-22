@@ -138,6 +138,7 @@ final class TestingCleanup
             'usuarios' => 0,
             'fe_eventos' => 0,
             'fe_comprobante_lineas' => 0,
+            'fe_inscripcion_vinculos' => 0,
             'fe_comprobantes' => 0,
             'fe_operaciones' => 0,
             'fe_mock_arca' => 0,
@@ -292,6 +293,13 @@ final class TestingCleanup
                          WHERE c.entorno <> 'MOCK' AND l.id_socio IN (" . self::placeholders(count($testSocios)) . ')',
                         $testSocios
                     );
+                    if (self::tableExists($db, 'fe_inscripcion_vinculos')) {
+                        $real = array_merge($real,self::ids($db,
+                            "SELECT DISTINCT c.id_comprobante FROM fe_comprobantes c
+                            JOIN fe_inscripcion_vinculos v ON v.id_comprobante=c.id_comprobante
+                            WHERE c.entorno <> 'MOCK' AND v.id_socio IN (" . self::placeholders(count($testSocios)) . ')',
+                            $testSocios));
+                    }
                     if ($real !== []) {
                         throw new RuntimeException('Se detectaron comprobantes fiscales reales asociados a socios E2E. Limpieza abortada.');
                     }
@@ -354,6 +362,9 @@ final class TestingCleanup
                 if ($mockComprobantes !== []) {
                     $counts['fe_eventos'] += self::deleteByIds($db, 'fe_eventos', 'id_comprobante', $mockComprobantes);
                     $counts['fe_comprobante_lineas'] += self::deleteByIds($db, 'fe_comprobante_lineas', 'id_comprobante', $mockComprobantes);
+                    if (self::tableExists($db,'fe_inscripcion_vinculos')) {
+                        $counts['fe_inscripcion_vinculos'] += self::deleteByIds($db,'fe_inscripcion_vinculos','id_comprobante',$mockComprobantes);
+                    }
                     // Primero las Notas de Crédito (referencian a sus facturas).
                     $statement = $db->prepare(
                         "DELETE FROM fe_comprobantes WHERE entorno = 'MOCK' AND id_comprobante_asociado IS NOT NULL"

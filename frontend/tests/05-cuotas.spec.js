@@ -2229,6 +2229,13 @@ test.describe('Cuotas · UI', () => {
     await expect(amount).toHaveValue('1234567890');
     await amount.fill('12345');
     await dialog.getByLabel('Medio de pago de inscripción *').selectOption(String(allowedMedium.id_medio_pago));
+    const invoice = dialog.getByRole('checkbox', { name: 'Facturar pago' });
+    // Esta prueba conserva la inscripción SIN factura (la suite 15 cubre facturación).
+    const fiscalStatus = await apiCall(request, 'facturacion_estado');
+    if (fiscalStatus.facturacion?.disponible) {
+      await expect(invoice).toBeEnabled();
+      await invoice.uncheck();
+    }
     await dialog.getByRole('button', { name: 'Registrar inscripción', exact: true }).click();
     await expect(page.getByText('Inscripción pagada correctamente.').last()).toBeVisible();
 
