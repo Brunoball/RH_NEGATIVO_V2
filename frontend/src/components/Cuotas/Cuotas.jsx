@@ -20,6 +20,7 @@ import GlobalDivTable from "../Global/GlobalDivTable";
 import { useSmartScrollRefresh } from "../Global/useSmartScrollRefresh";
 import ModalEliminarGlobal from "../Global/Modales/ModalEliminarGlobal";
 import ModalExportarGlobal from "../Global/Modales/ModalExportarGlobal";
+import { VistaPdf } from "../Global/Modales/BotonVistaPdf";
 import ModalComprobantePago from "../Global/Modales/ModalComprobantePago";
 import ModuleFeedback from "../Global/ModuleFeedback";
 import BotonExportarGlobal from "../Global/Botones/BotonExportarGlobal";
@@ -28,6 +29,7 @@ import { canWrite, getSession } from "../_shared/auth/session";
 import BASE_URL from "../../config/config";
 import {
   downloadPaymentReceiptPdf,
+  paymentReceiptBlob,
   openPaymentReceipt,
   paymentReceiptHtml,
 } from "../_shared/utils/comprobantePago";
@@ -585,6 +587,8 @@ function CuotasAdvancedFilters({
   );
 }
 
+const loadInternalPdf = (doc) => paymentReceiptBlob(doc.source, doc.tipo);
+
 const CuotasTableRows = React.memo(function CuotasTableRows({
   items,
   selectedPayments,
@@ -692,27 +696,39 @@ const CuotasTableRows = React.memo(function CuotasTableRows({
         {!multiMode ? (
           <div className="mov-gridCell mov-gridCell--actions">
             <div className="mov-actionsInline">
-              {(isResolved && item.facturacion) || item.historial_fiscal ? (
-                <button
-                  type="button"
-                  className={`mov-iconBtn cuotas-invoice-btn ${
-                    item.factura_rechazada || (item.facturacion && item.facturacion.estado_fiscal !== "AUTORIZADO")
-                      ? "is-pending"
-                      : ""
-                  }`}
-                  title={
-                    item.factura_rechazada ? "Pago registrado sin factura autorizada · Revisar rechazo" : item.facturacion?.numero_formateado
-                      ? `Ver Factura C ${item.facturacion.numero_formateado}`
-                      : item.facturacion
-                        ? "Ver estado de la facturación"
-                        : "Ver historial fiscal del período"
-                  }
-                  aria-label={`Ver comprobantes fiscales de ${item.denominacion}`}
-                  onClick={() => actionsRef.current.openInvoices(item)}
-                >
-                  <FontAwesomeIcon icon={faEye} />
-                </button>
-              ) : null}
+              {isResolved && !isCondoned && (
+                (item.facturacion || item.historial_fiscal) ? (
+                  <button
+                    type="button"
+                    className={`mov-iconBtn cuotas-invoice-btn ${
+                      item.factura_rechazada || (item.facturacion && item.facturacion.estado_fiscal !== "AUTORIZADO")
+                        ? "is-pending"
+                        : ""
+                    }`}
+                    title={
+                      item.factura_rechazada ? "Pago registrado sin factura autorizada · Revisar rechazo" : item.facturacion?.numero_formateado
+                        ? `Ver Factura C ${item.facturacion.numero_formateado}`
+                        : item.facturacion
+                          ? "Ver estado de la facturación"
+                          : "Ver historial fiscal del período"
+                    }
+                    aria-label={`Ver comprobantes fiscales de ${item.denominacion}`}
+                    onClick={() => actionsRef.current.openInvoices(item)}
+                  >
+                    <FontAwesomeIcon icon={faEye} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="mov-iconBtn cuotas-invoice-btn"
+                    title="Ver comprobante interno"
+                    aria-label={`Ver comprobante interno de ${item.denominacion}`}
+                    onClick={() => actionsRef.current.previewPaymentRow(item)}
+                  >
+                    <FontAwesomeIcon icon={faEye} />
+                  </button>
+                )
+              )}
               <button
                 type="button"
                 className="mov-iconBtn"
@@ -800,6 +816,7 @@ export default function Cuotas() {
   const [receiptFiscal, setReceiptFiscal] = useState(null);
   const [facturacionInfo, setFacturacionInfo] = useState(null);
   const [facturar, setFacturar] = useState(false);
+  const [internalPreview, setInternalPreview] = useState(null);
   const [invoiceTarget, setInvoiceTarget] = useState(null);
   const [returnToRegistration, setReturnToRegistration] = useState(false);
   const [preferRegistrationTab, setPreferRegistrationTab] = useState(false);
@@ -1565,7 +1582,7 @@ export default function Cuotas() {
     setMultiMode(false);
   };
 
-  const printPaymentRow = (item) => {
+  const buildRowReceipt = (item) => {
     const receiptState = isCondoned
       ? "CONDONADO"
       : isPaid
@@ -1583,69 +1600,77 @@ export default function Cuotas() {
     const domicilio = regularAddress(item) || regularAddress(receiptPartner);
     const cobrador = receiptPartner.cobrador || item.cobrador || "";
 
-    openPaymentReceipt(
-      enrichPaymentReceipt(
-        {
-          operacion: {
-            codigo_operacion:
-              item.codigo_operacion ||
-              item.numero_comprobante ||
-              (item.id_pago ? `PAGO-${item.id_pago}` : ""),
-            estado: receiptState,
-            fecha_pago: isResolved ? item.fecha_pago : localToday(),
-            socios_label: item.denominacion || `ID ${item.id_socio}`,
-            modalidad_label: isCondoned
-              ? "Condonación de cuota"
-              : isPaid
-                ? "Pago de cuotas"
-                : "Cuota pendiente",
-            medio_pago: isCondoned
-              ? ""
-              : isPaid
-                ? item.medio_pago || "—"
-                : "PENDIENTE",
-            monto_base: Number(item.monto_base || amount),
-            monto: amount,
-          },
-          lineas: [
-            {
-              id: item.id_pago || selectionKey(item),
-              id_pago: item.id_pago || null,
-              id_socio: Number(item.id_socio),
-              id_periodo: Number(item.id_periodo_pago || item.id_periodo || item.mes),
-              anio: Number(item.anio),
-              codigo_barra: item.codigo_barra || "",
-              socio: item.denominacion || `ID ${item.id_socio}`,
-              categoria: item.categoria || "SIN CATEGORÍA",
-              grupo_sanguineo: item.grupo_sanguineo || receiptPartner.grupo_sanguineo || "",
-              estado_persona: item.estado_persona || receiptPartner.estado_persona || "",
-              periodo: item.periodo_pago || item.periodo,
-              monto_base: Number(item.monto_base || amount),
-              porcentaje_descuento_familiar: Number(
-                item.porcentaje_descuento_familiar || 0,
-              ),
-              monto: amount,
-              domicilio: regularAddress(item) || regularAddress(receiptPartner),
-              domicilio_cobro: item.domicilio_cobro || receiptPartner.domicilio_cobro || "",
-              telefono_movil: item.telefono_movil || "",
-              telefono_fijo: item.telefono_fijo || "",
-            },
-          ],
-        },
-        {
-          socios: item.denominacion || `ID ${item.id_socio}`,
-          domicilio,
-          cobrador,
-          medio: isCondoned
+    return enrichPaymentReceipt(
+      {
+        operacion: {
+          codigo_operacion:
+            item.codigo_operacion ||
+            item.numero_comprobante ||
+            (item.id_pago ? `PAGO-${item.id_pago}` : ""),
+          estado: receiptState,
+          fecha_pago: isResolved ? item.fecha_pago : localToday(),
+          socios_label: item.denominacion || `ID ${item.id_socio}`,
+          modalidad_label: isCondoned
+            ? "Condonación de cuota"
+            : isPaid
+              ? "Pago de cuotas"
+              : "Cuota pendiente",
+          medio_pago: isCondoned
             ? ""
             : isPaid
               ? item.medio_pago || "—"
               : "PENDIENTE",
-          tipoEntidad: tipo,
+          monto_base: Number(item.monto_base || amount),
+          monto: amount,
         },
-      ),
-      { openPrintDialog: true },
+        lineas: [
+          {
+            id: item.id_pago || selectionKey(item),
+            id_pago: item.id_pago || null,
+            id_socio: Number(item.id_socio),
+            id_periodo: Number(item.id_periodo_pago || item.id_periodo || item.mes),
+            anio: Number(item.anio),
+            codigo_barra: item.codigo_barra || "",
+            socio: item.denominacion || `ID ${item.id_socio}`,
+            categoria: item.categoria || "SIN CATEGORÍA",
+            grupo_sanguineo: item.grupo_sanguineo || receiptPartner.grupo_sanguineo || "",
+            estado_persona: item.estado_persona || receiptPartner.estado_persona || "",
+            periodo: item.periodo_pago || item.periodo,
+            monto_base: Number(item.monto_base || amount),
+            porcentaje_descuento_familiar: Number(
+              item.porcentaje_descuento_familiar || 0,
+            ),
+            monto: amount,
+            domicilio: regularAddress(item) || regularAddress(receiptPartner),
+            domicilio_cobro: item.domicilio_cobro || receiptPartner.domicilio_cobro || "",
+            telefono_movil: item.telefono_movil || "",
+            telefono_fijo: item.telefono_fijo || "",
+          },
+        ],
+      },
+      {
+        socios: item.denominacion || `ID ${item.id_socio}`,
+        domicilio,
+        cobrador,
+        medio: isCondoned
+          ? ""
+          : isPaid
+            ? item.medio_pago || "—"
+            : "PENDIENTE",
+        tipoEntidad: tipo,
+      },
     );
+  };
+
+  const printPaymentRow = (item) =>
+    openPaymentReceipt(buildRowReceipt(item), { openPrintDialog: true });
+
+  const previewPaymentRow = (item) => {
+    const status = isCondoned ? "Cuota condonada" : isPaid ? "Cuota pagada" : "Cuota pendiente";
+    setInternalPreview({
+      tipo: `${status} · Comprobante interno sin valor fiscal`,
+      source: buildRowReceipt(item),
+    });
   };
 
   const printAllFiltered = async () => {
@@ -2700,6 +2725,7 @@ export default function Cuotas() {
     selectRowWithKeyboard,
     toggleSelection,
     printPaymentRow,
+    previewPaymentRow,
     openPayment,
     setCondoneRow: (item) => {
       if (ensureNoPendingFiscal()) setCondoneRow(item);
@@ -3350,6 +3376,23 @@ export default function Cuotas() {
         onRefreshFiscal={refreshFiscalStatus}
         registerQuotaPayment={registerQuotaPayment}
       />
+
+      {internalPreview && (
+        <VistaPdf
+          doc={internalPreview}
+          loadPdf={loadInternalPdf}
+          onClose={() => setInternalPreview(null)}
+          footerStart={
+            <button
+              type="button"
+              className="mov-btn mov-btn--primary"
+              onClick={() => downloadPaymentReceiptPdf(internalPreview.source, internalPreview.tipo)}
+            >
+              Descargar PDF
+            </button>
+          }
+        />
+      )}
 
       <ModalFacturaPago
         open={Boolean(invoiceTarget)}

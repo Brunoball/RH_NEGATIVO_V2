@@ -618,8 +618,8 @@
     minmax(105px, 0.62fr)
     minmax(125px, 0.72fr)
     minmax(125px, 0.7fr)
-    minmax(100px, 0.55fr);
-  min-width: 1067px;
+    minmax(148px, 0.55fr);
+  min-width: 1115px;
 }
 
 .cuotas-grid--selecting {

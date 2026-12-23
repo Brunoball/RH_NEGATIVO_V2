@@ -110,12 +110,12 @@ function FiscalResultRow({ doc, onFiscalPdf }) {
         {doc.simulado ? " · SIMULADO" : null}
         <div>{doc.receptor} · {doc.estado_fiscal_label}{doc.cae ? ` · CAE ${doc.cae}` : ""}</div>
       </div>
-      {doc.documento_disponible && onFiscalPdf ? (
+      {doc.estado_fiscal === "AUTORIZADO" && doc.documento_disponible && onFiscalPdf ? (
         <div className="fiscal-doc__actions">
-          <BotonVistaPdf doc={doc} loadPdf={onFiscalPdf} disabled={busy} />
+          <BotonVistaPdf doc={doc} loadPdf={onFiscalPdf} disabled={busy} onOpen={() => setError("")} />
           <button type="button" className="mov-btn" disabled={busy} onClick={downloadPdf}
             aria-label={`Descargar PDF de ${doc.tipo} ${doc.numero_formateado}`} title="Descargar PDF">
-            <FontAwesomeIcon icon={faDownload} />
+            <FontAwesomeIcon icon={faDownload} /> Descargar PDF
           </button>
         </div>
       ) : <span>{doc.estado_documental_label || "PDF no disponible"}</span>}
@@ -163,7 +163,9 @@ export default function ModalComprobantePago({
         <p>
           {loading
             ? "Estamos completando los datos de la operación."
-            : "Elegí Imprimir o PDF sólo si necesitás generar el comprobante."}
+            : facturacion
+              ? "Consultá el resultado de la facturación debajo."
+              : "Elegí Imprimir o PDF sólo si necesitás generar el comprobante."}
         </p>
       </section>
 
@@ -208,7 +210,7 @@ export default function ModalComprobantePago({
             ))}
           </ul>
           <small>
-            Imprimir y PDF generan el cupón interno de RH Negativo. Para consultar la facturación más tarde, usá el ícono del ojo en Cuotas.
+            Podés volver a consultar la facturación desde el ícono del ojo en Cuotas.
           </small>
         </section>
       ) : null}
@@ -234,22 +236,26 @@ export default function ModalComprobantePago({
           >
             Cerrar
           </button>
-          <button
-            className="mov-btn payment-receipt-actions__print"
-            type="button"
-            onClick={onPrint}
-          >
-            <FontAwesomeIcon icon={faPrint} />
-            {facturacion ? "Imprimir cupón" : "Imprimir"}
-          </button>
-          <button
-            className="mov-btn payment-receipt-actions__pdf"
-            type="button"
-            onClick={onExportPdf}
-          >
-            <FontAwesomeIcon icon={faFilePdf} />
-            {facturacion ? "PDF cupón" : "PDF"}
-          </button>
+          {!facturacion && (
+            <>
+              <button
+                className="mov-btn payment-receipt-actions__print"
+                type="button"
+                onClick={onPrint}
+              >
+                <FontAwesomeIcon icon={faPrint} />
+                Imprimir
+              </button>
+              <button
+                className="mov-btn payment-receipt-actions__pdf"
+                type="button"
+                onClick={onExportPdf}
+              >
+                <FontAwesomeIcon icon={faFilePdf} />
+                PDF
+              </button>
+            </>
+          )}
         </div>
       </div>
     </CrudModal>

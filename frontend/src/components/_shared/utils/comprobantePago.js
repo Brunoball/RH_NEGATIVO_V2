@@ -475,12 +475,13 @@ const fitted = (value, limit) => {
   return text.length > limit ? `${text.slice(0, Math.max(1, limit - 3))}...` : text;
 };
 
-const paymentReceiptPdfContent = (data) => {
+const paymentReceiptPdfContent = (data, heading) => {
   const commands = [];
   commands.push(pdfText(56, 790, 16, ORGANIZATION, { bold: true }));
   commands.push(pdfText(56, 772, 10, ORGANIZATION_ADDRESS));
   commands.push(pdfText(56, 756, 10, ORGANIZATION_TAX));
   commands.push("0.82 0.82 0.82 RG 0.8 w 56 742 m 539 742 l S");
+  if (heading) commands.push(pdfText(74, 720, 11, heading, { bold: true }));
   commands.push(pdfText(74, 696, 11, `Socio: ${data.id} - ${fitted(data.name, 62)}`, { bold: true }));
   commands.push(pdfText(74, 666, 10, `Domicilio: ${fitted(data.address, 68)}`));
   // El PDF descargable debe conservar los dos domicilios, igual que el cupón impreso.
@@ -498,7 +499,7 @@ const paymentReceiptPdfContent = (data) => {
 };
 
 // Compartido por el modal de pagos y la ventana de impresión.
-const paymentReceiptPdfBytes = (source) => {
+const paymentReceiptPdfBytes = (source, heading) => {
   const entries = receiptLegacyEntries(source);
   const pageCount = Math.max(1, entries.length);
   const firstPageId = 5;
@@ -524,16 +525,19 @@ const paymentReceiptPdfBytes = (source) => {
       `/Contents ${contentId} 0 R >>`;
   });
   entries.forEach((entry, index) => {
-    const content = paymentReceiptPdfContent(entry);
+    const content = paymentReceiptPdfContent(entry, heading);
     objects[firstContentId + index] =
       `<< /Length ${pdfByteLength(content)} >>\nstream\n${content}\nendstream`;
   });
   return pdfBinary(objects);
 };
 
-export const downloadPaymentReceiptPdf = async (source) => {
+export const paymentReceiptBlob = (source, heading = "") =>
+  new Blob([paymentReceiptPdfBytes(source, heading)], { type: "application/pdf" });
+
+export const downloadPaymentReceiptPdf = async (source, heading = "") => {
   try {
-    const blob = new Blob([paymentReceiptPdfBytes(source)], { type: "application/pdf" });
+    const blob = paymentReceiptBlob(source, heading);
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;

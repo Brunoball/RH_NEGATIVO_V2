@@ -31,6 +31,9 @@ const tone = (doc) => {
 export async function verPdfFiscal(doc, download = false) {
   const blob = await cuotasApi.descargarComprobanteFiscal(doc.id_comprobante, download);
   const pdf = new Blob([blob], { type: "application/pdf" });
+  if (!pdf.size || !(await pdf.slice(0, 1024).text()).includes("%PDF-")) {
+    throw new Error("No se recibió un PDF válido. Volvé a consultar el comprobante en Cuotas.");
+  }
   if (!download) return pdf;
 
   const url = URL.createObjectURL(pdf);
