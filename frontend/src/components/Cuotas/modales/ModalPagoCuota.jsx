@@ -273,6 +273,10 @@ export default function ModalPagoCuota({
     !facturacion ||
     Boolean(facturacion.consultando);
 
+  // La clase no depende del contenido: también se aplica durante la carga, así
+  // el modal abre con el alto final y no se achica al llegar los datos.
+  const periodsTabActive = paymentMode === "single" && activePaymentTab === "periods";
+
   return (
     <CrudModal
       open={paymentOpen}
@@ -396,7 +400,7 @@ export default function ModalPagoCuota({
           ) : null}
         </div>
       )}
-      modalClassName={`cuotas-payment-modal cuotas-modal--payment ${paymentMode === "multiple" ? "cuotas-modal--batch" : ""}`.trim()}
+      modalClassName={`cuotas-payment-modal cuotas-modal--payment ${paymentMode === "multiple" ? "cuotas-modal--batch" : ""} ${periodsTabActive ? "cuotas-modal--periods" : ""}`.trim()}
     >
       {paymentMode === "single" ? (
         <>

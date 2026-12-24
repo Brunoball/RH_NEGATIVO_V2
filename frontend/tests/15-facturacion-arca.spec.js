@@ -702,6 +702,9 @@ test.describe('Facturación de inscripciones (MOCK aislado)', () => {
     expect(pdf.buffer.subarray(0, 5).toString()).toBe('%PDF-');
     expect((await registrationContext(request, socio)).pago.facturacion.id_comprobante).toBe(invoice.id_comprobante);
     await expectApiError(request, 'cuotas_eliminar_inscripcion', { method: 'POST', data: { id_inscripcion: result.item.id_inscripcion } }, { status: 409, code: 'INSCRIPCION_FACTURADA' });
+    // Sin motivo válido no se emite la Nota de Crédito y la inscripción sigue paga.
+    await expectApiError(request, 'facturacion_revertir_inscripcion', { method: 'POST', data: { id_inscripcion: result.item.id_inscripcion, motivo: 'NO', idempotency_key: key() } }, { status: 422, code: 'MOTIVO_REQUERIDO' });
+    expect((await registrationContext(request, socio)).pagada).toBe(true);
     const reversalData = { id_inscripcion: result.item.id_inscripcion, motivo: 'PW E2E REVERSIÓN INSCRIPCIÓN', idempotency_key: key() };
     const reversal = await post(request, 'facturacion_revertir_inscripcion', reversalData);
     expect(reversal.reversion.completada).toBe(true);
@@ -721,6 +724,8 @@ test.describe('Facturación de inscripciones (MOCK aislado)', () => {
     const paid = await post(request, 'cuotas_registrar_inscripcion', await registrationBody(request, socio));
     expect(paid.facturacion).toBeUndefined();
     expect(await history(request, socio)).toHaveLength(0);
+    // Una inscripción cobrada sin factura no puede revertirse con Nota de Crédito.
+    await expectApiError(request, 'facturacion_revertir_inscripcion', { method: 'POST', data: { id_inscripcion: paid.item.id_inscripcion, motivo: 'PW E2E SIN FACTURA', idempotency_key: key() } }, { status: 409, code: 'PAGO_SIN_FACTURA' });
     const before = await memberIncome(request, socio);
     const data = { id_inscripcion: paid.item.id_inscripcion, facturar: true, confirmar_sin_factura_externa: true, idempotency_key: key() };
     const result = await post(request, 'cuotas_facturar_inscripcion', data);

@@ -134,14 +134,36 @@
   }
 }
 
-/* En Meses a pagar, acercar el pie a la última fila de períodos. */
-.cuotas-modal--payment:has(#cuotas-payment-tab-periods-panel) {
+/* En Meses a pagar, acercar el pie a la última fila de períodos.
+   El cargador usa el mismo alto que el contenido final, para que el modal no
+   salte al terminar la carga. Si se agregan filas a esta pestaña, actualizar
+   --cuotas-periods-height. */
+.cuotas-modal--payment.cuotas-modal--periods {
+  --cuotas-periods-height: min(626px, calc(100dvh - 36px));
   height: auto;
+  min-height: var(--cuotas-periods-height);
 }
 
-.cuotas-modal--payment:has(#cuotas-payment-tab-periods-panel) > form,
-.cuotas-modal--payment .entity-modal__body:has(#cuotas-payment-tab-periods-panel) {
+.cuotas-modal--payment.cuotas-modal--periods:has(.entity-modal__body.is-loading) {
+  height: var(--cuotas-periods-height);
+}
+
+.cuotas-modal--payment.cuotas-modal--periods > form,
+.cuotas-modal--payment.cuotas-modal--periods .entity-modal__body:not(.is-loading) {
   flex-basis: auto;
+}
+
+@media (max-width: 720px) {
+  .cuotas-modal--payment.cuotas-modal--periods {
+    --cuotas-periods-height: min(818px, calc(100dvh - 20px));
+  }
+}
+
+/* En celulares el contenido supera la pantalla: el modal ocupa todo el alto. */
+@media (max-width: 480px) {
+  .cuotas-modal--payment.cuotas-modal--periods {
+    --cuotas-periods-height: calc(100dvh - 20px);
+  }
 }
 
 .cuotas-modal--payment .entity-modal__body {

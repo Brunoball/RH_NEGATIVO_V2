@@ -58,6 +58,28 @@ async function openBarcodeReader(page) {
   return dialog;
 }
 
+// Mide dentro del navegador cuándo se tipeó y cuándo apareció cada error. Medir
+// con waitForTimeout desde Node es una carrera: entre la tecla y la aserción la
+// PC puede tardar más que el debounce de 280 ms y el error ya es legítimo.
+async function watchScannerAlerts(dialog) {
+  await dialog.evaluate((element) => {
+    const watch = { lastInputAt: null, alerts: [] };
+    let visible = Boolean(element.querySelector('[role="alert"]'));
+    element.addEventListener('input', () => { watch.lastInputAt = performance.now(); }, true);
+    new MutationObserver(() => {
+      const present = Boolean(element.querySelector('[role="alert"]'));
+      if (present && !visible) watch.alerts.push(performance.now() - watch.lastInputAt);
+      visible = present;
+    }).observe(element, { childList: true, subtree: true });
+    window.__rhScannerWatch = watch;
+  });
+  return {
+    // Milisegundos entre la última tecla y la aparición de cada error.
+    delays: () => dialog.evaluate(() => window.__rhScannerWatch.alerts),
+    reset: () => dialog.evaluate(() => { window.__rhScannerWatch.alerts = []; }),
+  };
+}
+
 test.describe('Cuotas · lector físico de código de barras', () => {
   test('scanner USB escribe carácter a carácter, no muestra error fugaz y Enter no envía el formulario', async ({ page, request }) => {
     const { socio, catalogs } = await setupQuotaPartner(request, 'BARCODE SCANNER USB');
@@ -83,14 +105,16 @@ test.describe('Cuotas · lector físico de código de barras', () => {
     // Regresión 1: los primeros caracteres que manda la pistola no deben
     // disparar el viejo error rojo instantáneo. El error de un código realmente
     // incompleto sólo aparece después del debounce del lector (280 ms).
+    const scannerAlerts = await watchScannerAlerts(dialog);
     await codeInput.pressSequentially('1', { delay: 10 });
-    await page.waitForTimeout(120);
-    await expect(alert).toHaveCount(0);
-    await page.waitForTimeout(220);
     await expect(alert).toBeVisible();
+    const delays = await scannerAlerts.delays();
+    expect(delays, 'Un código incompleto debe mostrar un único error').toHaveLength(1);
+    expect(delays[0], 'El error no puede aparecer antes del debounce del lector').toBeGreaterThanOrEqual(250);
 
     await codeInput.fill('');
     await expect(alert).toHaveCount(0);
+    await scannerAlerts.reset();
 
     // Regresión 2: un lector USB/HID termina el escaneo enviando Enter. Antes
     // ese Enter podía hacer submit nativo del <form> de CrudModal y recargar la
@@ -123,6 +147,7 @@ test.describe('Cuotas · lector físico de código de barras', () => {
     await expect.poll(() => contextRequests).toBe(1);
     await page.waitForTimeout(350);
     expect(contextRequests).toBe(1);
+    expect(await scannerAlerts.delays(), 'Un escaneo válido no debe mostrar errores fugaces').toEqual([]);
 
     page.off('framenavigated', onFrameNavigated);
     page.off('request', onRequest);
